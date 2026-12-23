@@ -39,9 +39,8 @@ def load_roaster_data():
 @st.cache_data
 def load_selector_data():
     path = "design-material-mapping_29_1.xlsx"
-    if not os.path.exists(path): path = "/content/design-material-mapping_29_1.xlsx"
     if not os.path.exists(path):
-        st.warning("Mapping data file not found. Creating dummy data.")
+        st.warning("Mapping data file not found locally. Creating fallback dummy data.")
         with pd.ExcelWriter(path) as writer:
             pd.DataFrame({'design_code': ['D001'], 'design_name': ['Sample Design'], 'published': ['YES'], 'active': ['YES']}).to_excel(writer, sheet_name=0, index=False)
             pd.DataFrame({'material_crm_code': ['M001', 'M002'], 'material_name': ['Sample Material 1', 'Sample Material 2'], 'price': [100.0, 150.0]}).to_excel(writer, sheet_name=1, index=False)
@@ -102,7 +101,7 @@ display_header()
 if st.session_state.page == "survey_page":
     display_logo()
     st.title("📋 Roaster Survey Schedule")
-    
+
     if st.button("🏠 Back to Selector Home"):
         st.session_state.page = "design_select"
         st.rerun()
@@ -110,7 +109,7 @@ if st.session_state.page == "survey_page":
     # Refresh Action
     c_cal, c_ref = st.columns([3, 1])
     with c_ref:
-        st.write("") 
+        st.write("")
         if st.button("🔄 Refresh Sheet", use_container_width=True):
             st.cache_data.clear()
             st.toast("Sheet data re-fetched!")
@@ -118,21 +117,21 @@ if st.session_state.page == "survey_page":
 
     # Load Sheet data
     df_roaster = load_roaster_data()
-    
+
     # Calendar selection - default to today
     default_date = date.today()
     with c_cal:
         selected_date = st.date_input("📅 Select Date to Filter:", value=default_date)
-    
+
     st.divider()
-    
+
     # Format and Filter Schedule
     if not df_roaster.empty:
         selected_datetime = pd.to_datetime(selected_date)
         filtered_schedule = df_roaster[df_roaster['Date'] == selected_datetime]
-        
+
         st.markdown(f"### Surveys for **{selected_date.strftime('%B %d, %Y')}** ({len(filtered_schedule)} Found)")
-        
+
         if not filtered_schedule.empty:
             display_cols = ['CP Name', 'Customer Name', 'Address', 'Pincode', 'Time']
             valid_cols = [col for col in display_cols if col in filtered_schedule.columns]
@@ -142,13 +141,13 @@ if st.session_state.page == "survey_page":
             st.info("No survey bookings listed for this date.")
     else:
         st.error("Roaster data could not be parsed successfully.")
-        
+
     display_footer()
 
 elif st.session_state.page == "design_select":
     display_logo()
     st.title("Wakefit Selector")
-    
+
     # NAVIGATION TO SURVEY PAGE
     if st.button("📋 Open Roaster Survey Schedule", use_container_width=True):
         st.session_state.page = "survey_page"
@@ -195,7 +194,7 @@ elif st.session_state.page == "material_listing":
     m_crm_col = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
     if st.session_state.selected_material_id:
         listing = df_material[df_material[m_crm_col].astype(str) == st.session_state.selected_material_id]
-    else:
+    else: 
         target_design = st.session_state.selected_design
         m_code_col = "material_code" if "material_code" in df_mapping.columns else "material_crm_code"
         mapped_codes = df_mapping[df_mapping["design_code"] == target_design][m_code_col].unique().tolist()
@@ -209,10 +208,9 @@ elif st.session_state.page == "material_listing":
             price = row.get("price", 0); m_id = row.get(m_crm_col)
             formatted_id = format_sku(m_id)
             with st.container():
-                st.markdown(f"<div class='card material-card'><b>{m_name}</b><br>Code: {formatted_id}<br>Price: ₹{price}</div>", unsafe_allow_html=True)
-                c_qty, c_add = st.columns([1, 2])
-                qty = c_qty.number_input("Qty", min_value=1, value=1, key=f"qty_{i}")
-                if c_add.button("Add to Cart", key=f"add_{i}"):
+                st.markdown(f"<div class='card'><b>{m_name}</b><br>Code: {formatted_id}<br>Price: ₹{price}</div>", unsafe_allow_html=True)
+                qty = st.number_input("Qty", min_value=1, value=1, key=f"qty_{i}")
+                if st.button("Add to Cart", key=f"add_{i}"):
                     found = False
                     for item in st.session_state.cart:
                         if item["id"] == m_id: item["qty"] += qty; found = True; break
@@ -233,7 +231,7 @@ elif st.session_state.page == "cart":
     if not st.session_state.cart:
         st.info("Your cart is empty.")
         if st.button("Back"): st.session_state.page = "design_select"; st.rerun()
-    else: 
+    else:
         st.subheader("🛒 Items in Cart")
         grand_total = 0
         for i, item in enumerate(st.session_state.cart):
@@ -250,8 +248,10 @@ elif st.session_state.page == "cart":
                 """, unsafe_allow_html=True)
                 new_qty = col_edit.number_input("Qty", min_value=0, value=item["qty"], key=f"edit_{i}")
                 if new_qty != item["qty"]:
-                    if new_qty == 0: st.session_state.cart.pop(i)
-                    else: st.session_state.cart[i]["qty"] = new_qty
+                    if new_qty == 0:
+                        st.session_state.cart.pop(i)
+                    else:
+                        st.session_state.cart[i]["qty"] = new_qty
                     st.rerun()
 
         st.divider()
@@ -267,7 +267,7 @@ elif st.session_state.page == "cart":
         if col_prnt.button("🖨️ Print PDF", use_container_width=True):
             pdf = FPDF(); pdf.add_page(); pdf.image('wakefit logo.png', x=175, y=10, w=25)
             pdf.set_font("Arial", "B", 16); pdf.set_xy(30, 15); pdf.cell(0, 10, "Wakefit Quotation", 0, 1, "C"); pdf.ln(5)
-            pdf.set_font("Arial", "", 12); pdf.cell(190, 10, f"Customer Name: {customer_name}", 0, 1); pdf.cell(190, 10, f"Partner: {partner_name}", 0, 1)
+            pdf.set_font("Arial", "", 12); pdf.cell(190, 10, f"Customer: {customer_name}", 0, 1); pdf.cell(190, 10, f"Partner: {partner_name}", 0, 1)
             pdf.cell(190, 10, f"Design: {st.session_state.selected_design_name}", 0, 1); pdf.cell(190, 10, f"Date: {date.today().strftime('%d-%m-%Y')}", 0, 1); pdf.multi_cell(190, 10, f"Remarks: {special_remarks}"); pdf.ln(5)
             
             def draw_header(p):
@@ -278,35 +278,25 @@ elif st.session_state.page == "cart":
             draw_header(pdf)
             for item in st.session_state.cart:
                 if pdf.get_y() > 250: pdf.add_page(); draw_header(pdf)
-                y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f" {item['name']} ({item['id']})", 1); rh = pdf.get_y() - y_pre
+                y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f"{item['name']} ({item['id']})", 1); rh = pdf.get_y() - y_pre
                 pdf.set_xy(110, y_pre); pdf.cell(20, rh, str(item['qty']), 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']}", 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']*item['qty']}", 1, 1, "C")
-            
+
             if pdf.get_y() > 250: pdf.add_page()
             pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Grand Total", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{grand_total:,.2f}", 1, 1, "C")
             if dp_val > 0:
-                pdf.set_font("Arial", "", 10); pdf.cell(155, 10, f"Discount ({dp_val}%) ", 1, 0, "R"); pdf.cell(35, 10, f"- Rs.{da:,.2f}", 1, 1, "C")
+                pdf.set_font("Arial", "", 10); pdf.cell(155, 10, f"Discount ({dp_val}%)", 1, 0, "R"); pdf.cell(35, 10, f"- Rs.{da:,.2f}", 1, 1, "C")
                 pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Final Amount", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{ft:,.2f}", 1, 1, "C")
-            
-            pdf.ln(5); pdf.set_font("Arial", "B", 11); pdf.cell(190, 10, "Disclaimer:", 0, 1)
-            pdf.set_font("Arial", "", 10)
-            disclaimer_txt = ["1: It is not an invoice, Invoice will be shared after payment and installation.", "2: The quotes shared are valid for 15 days.", "3: Discount is valid only for 3 days.", "4: Please reach out to us on whatsapp at +91-9071079479 for the installation or any customer query"]
+            pdf.ln(5); pdf.set_font("Arial", "B", 11); pdf.cell(190, 10, "Disclaimer:", 0, 1); pdf.set_font("Arial", "", 10)
+            disclaimer_txt = ["1: It is not an invoice.", "2: Valid for 15 days.", "3: Discount valid for 3 days.", "4: WhatsApp +91-9071079479"]
             for point in disclaimer_txt:
                 if pdf.get_y() > 270: pdf.add_page()
                 pdf.multi_cell(190, 7, point)
-                
             if uploaded_file:
-                if pdf.get_y() > 180: pdf.add_page()
                 ext = uploaded_file.name.split('.')[-1]
                 tp = f"temp_design.{ext}"
                 with open(tp, "wb") as f: f.write(uploaded_file.getbuffer())
                 pdf.ln(5); pdf.cell(190, 10, "Hand Made Design:", 0, 1); pdf.image(tp, x=10, w=100)
-                
-            pdf.set_y(-20); pdf.set_font("Arial", "", 8); pdf.cell(190, 10, "© 2026 Wakefit. All Rights Reserved", 0, 0, "C")
             b64 = base64.b64encode(pdf.output(dest='S').encode('latin-1')).decode('latin-1')
-            today_str = date.today().strftime('%d-%m-%Y')
-            clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
-            clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
-            filename = f"{clean_cust}_{clean_partner}_{today_str}.pdf"
-            href = f'<a href="data:application/octet-stream;base64,{b64}" download="{filename}"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px;">Download PDF</button></a>'
+            href = f'<a href="data:application/octet-stream;base64,{b64}" download="Quotation.pdf"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px;">Download PDF</button></a>'
             st.markdown(href, unsafe_allow_html=True)
     display_footer()
