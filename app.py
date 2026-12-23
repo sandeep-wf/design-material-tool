@@ -41,11 +41,12 @@ def load_selector_data():
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             pd.DataFrame({"design_code": ["D001"], "design_name": ["Sample Design"], "published": ["YES"], "active": ["YES"]}).to_excel(writer, sheet_name="Designs", index=False)
             pd.DataFrame({"material_crm_code": ["M001", "M002"], "material_name": ["Sample Material 1", "Sample Material 2"], "price": [100.0, 150.0]}).to_excel(writer, sheet_name="Materials", index=False)
-            pd.DataFrame({"design_code": ["D001", "D001"], "material_crm_code": ["M001", "M002"]}).to_excel(writer, sheet_name="Mapping", index=False)
+            pd.DataFrame({"design_code": ["D001"], "material_crm_code": ["M001"]}).to_excel(writer, sheet_name="Mapping", index=False)
 
     designs = pd.read_excel(path, sheet_name=0)
     materials = pd.read_excel(path, sheet_name=1)
     mapping = pd.read_excel(path, sheet_name=2)
+    
     def clean_df(df):
         df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
         return df
@@ -67,6 +68,11 @@ if "manual_entry_data" not in st.session_state: st.session_state.manual_entry_da
 if "selected_design" not in st.session_state: st.session_state.selected_design = None
 if "selected_design_name" not in st.session_state: st.session_state.selected_design_name = None
 if "selected_material_id" not in st.session_state: st.session_state.selected_material_id = None
+if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
+if "pdf_b64" not in st.session_state: st.session_state.pdf_b64 = ""
+if "pdf_filename" not in st.session_state: st.session_state.pdf_filename = ""
+if "final_amount_val" not in st.session_state: st.session_state.final_amount_val = ""
+if "pdf_customer_name" not in st.session_state: st.session_state.pdf_customer_name = ""
 
 def format_sku(sku):
     sku_str = str(sku)
@@ -89,7 +95,6 @@ if st.session_state.page not in ["catalog", "survey_page"]:
         st.session_state.page = "cart"
         st.rerun()
 
-# --- ROUTING ---
 if st.session_state.page == "catalog":
     st.title("Catalog Collection")
     if st.button("← Back to Home"):
@@ -99,7 +104,7 @@ if st.session_state.page == "catalog":
         "UV Sheet": "https://drive.google.com/file/d/1FxS0O_fqqt1w7Byf7Dn22DASxscPzWCb/view?usp=drive_link",
         "Charcoal": "https://drive.google.com/file/d/1nkRSJwNA1FIoLCrP9yE9BCVaV1a73Tzj/view?usp=drive_link",
         "CPC": "https://drive.google.com/file/d/1c0WObYpi0PPjRS_r4wVmpeAhxZyw0X0G/view?usp=drive_link",
-        "3D Panels": "https://drive.google.com/file/d/1kscAm3rP8zVeM9lIHIDAWDOFCsIrMMLh/view?usp=drive_link",
+        "3D Panels": "https://drive.google.com/file/d/1B5pRYLtBSZpn6dYe0TdioF2ZZ8R5Pi8B/view?usp=drive_link",
         "Designs": "https://drive.google.com/file/d/1LNeHU4vL-hTFk00yT3nexyaw5thEwqa8/view?usp=drive_link",
         "Past Work": "https://drive.google.com/file/d/11Xh3uKRSB5P6sqfWi1nqIEJyJ9ZPXBZJ/view?usp=drive_link"
     }
@@ -207,7 +212,7 @@ elif st.session_state.page == "material_listing":
 
     if listing.empty:
         st.warning("No materials found.")
-    else: 
+    else:
         for i, row in listing.iterrows():
             m_name = str(row.get(m_name_col, "Unknown"))
             price = row.get(m_price_col, 0); m_id = row.get(m_crm_col)
@@ -252,12 +257,15 @@ elif st.session_state.page == "material_listing":
 elif st.session_state.page == "cart":
     display_logo(); st.title("Your Cart")
     customer_name = st.text_input("Customer Name", key="customer_name_input")
+    phone_number = st.text_input("Phone number:", key="phone_number_input", placeholder="919XXXXXXXXX")
     partner_name = st.selectbox("Select Partner", ["Rajesh", "Nirmal"], key="partner_name_select")
     special_remarks = st.text_area("Special Remarks", key="special_remarks_input")
+
     if not st.session_state.cart:
         st.info("Your cart is empty.")
         if st.button("Back"): st.session_state.page = "design_select"; st.rerun()
     else:
+        st.subheader("🛒 Items in Cart")
         grand_total = 0
         for i, item in enumerate(st.session_state.cart):
             item_total = item["price"] * item["qty"]; grand_total += item_total
@@ -281,58 +289,132 @@ elif st.session_state.page == "cart":
         st.divider()
         dp = st.number_input("Discount %", 0.0, 100.0, value=None, placeholder="0.0", step=0.1);
         dp_val = dp if dp is not None else 0.0
-        da = (grand_total * dp_val) / 100; ft = grand_total - da
-        st.markdown(f"### Total (excl. delivery): ₹{ft:,.2f}")
+        da = (grand_total * dp_val) / 100
+        delivery_charge = 1000
+        ft = grand_total - da + delivery_charge
+        st.markdown(f"### Total (incl. ₹1000 delivery): ₹{ft:,.2f}")
         uploaded_file = st.file_uploader("Hand Made Design Image", type=["png", "jpg", "jpeg"])
         if uploaded_file:
             st.image(uploaded_file, caption="Uploaded Design Preview", use_container_width=True)
         col_clr, col_prnt = st.columns(2)
         if col_clr.button("🗑️ Clear Cart", type="primary", use_container_width=True): st.session_state.cart = []; st.rerun()
+        
         if col_prnt.button("🖨️ Print PDF", use_container_width=True):
-            delivery_charge = 1000
-            final_amount_with_delivery = ft + delivery_charge
             pdf = FPDF(); pdf.add_page(); pdf.image('wakefit logo.png', x=175, y=10, w=25)
             pdf.set_font("Arial", "B", 16); pdf.set_xy(30, 15); pdf.cell(0, 10, "Wakefit Quotation", 0, 1, "C"); pdf.ln(5)
-            pdf.set_font("Arial", "", 12); pdf.cell(190, 10, f"Customer Name: {customer_name}", 0, 1); pdf.cell(190, 10, f"Partner: {partner_name}", 0, 1)
-            pdf.cell(190, 10, f"Design: {st.session_state.selected_design_name}", 0, 1); pdf.cell(190, 10, f"Date: {date.today().strftime('%d-%m-%Y')}", 0, 1); pdf.multi_cell(190, 10, f"Remarks: {special_remarks}"); pdf.ln(5)
-            
+            pdf.set_font("Arial", "", 12);
+            pdf.cell(190, 10, f"Customer Name: {customer_name}", 0, 1)
+            if phone_number:
+                pdf.cell(190, 10, f"Phone: {phone_number}", 0, 1)
+            pdf.cell(190, 10, f"Partner: {partner_name}", 0, 1)
+            pdf.cell(190, 10, f"Design: {st.session_state.selected_design_name}", 0, 1)
+            curr_date = date.today().strftime('%d-%m-%Y')
+            pdf.cell(190, 10, f"Date: {curr_date}", 0, 1)
+            pdf.multi_cell(190, 10, f"Remarks: {special_remarks}"); pdf.ln(5)
+
             def draw_header(p):
                 p.set_font("Arial", "B", 12)
                 p.cell(100, 10, "Product (Code)", 1); p.cell(20, 10, "Qty", 1, 0, "C"); p.cell(35, 10, "Price", 1, 0, "C"); p.cell(35, 10, "Total", 1, 1, "C")
                 p.set_font("Arial", "", 10)
-            
+
             draw_header(pdf)
             for item in st.session_state.cart:
                 if pdf.get_y() > 250: pdf.add_page(); draw_header(pdf)
                 y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f"{item['name']} ({item['id']})", 1); rh = pdf.get_y() - y_pre
                 pdf.set_xy(110, y_pre); pdf.cell(20, rh, str(item['qty']), 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']}", 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']*item['qty']}", 1, 1, "C")
-            
-            if pdf.get_y() > 250: pdf.add_page()
+
+            if pdf.get_y() > 230: pdf.add_page()
             pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Items Subtotal", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{grand_total:,.2f}", 1, 1, "C")
             if dp_val > 0:
                 pdf.set_font("Arial", "", 10); pdf.cell(155, 10, f"Discount ({dp_val}%) ", 1, 0, "R"); pdf.cell(35, 10, f"- Rs.{da:,.2f}", 1, 1, "C")
             pdf.set_font("Arial", "", 10); pdf.cell(155, 10, "Delivery Charges", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{delivery_charge:,.2f}", 1, 1, "C")
-            pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Final Amount", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{final_amount_with_delivery:,.2f}", 1, 1, "C")
+            pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Final Amount", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{ft:,.2f}", 1, 1, "C")
+
             pdf.ln(5); pdf.set_font("Arial", "B", 11); pdf.cell(190, 10, "Disclaimer:", 0, 1)
             pdf.set_font("Arial", "", 10)
             disclaimer_txt = ["1: It is not an invoice, Invoice will be shared after payment and installation.", "2: The quotes shared are valid for 15 days.", "3: Discount is valid only for 3 days.", "4: Please reach out to us on whatsapp at +91-9071079479 for the installation or any customer query"]
             for point in disclaimer_txt:
                 if pdf.get_y() > 270: pdf.add_page()
                 pdf.multi_cell(190, 7, point)
+
             if uploaded_file:
                 if pdf.get_y() > 180: pdf.add_page()
                 ext = uploaded_file.name.split('.')[-1]
                 tp = f"temp_design.{ext}"
                 with open(tp, "wb") as f: f.write(uploaded_file.getbuffer())
                 pdf.ln(5); pdf.cell(190, 10, "Hand Made Design:", 0, 1); pdf.image(tp, x=10, w=100)
+
             pdf.set_y(-20); pdf.set_font("Arial", "", 8); pdf.cell(190, 10, "© 2026 Wakefit. All Rights Reserved", 0, 0, "C")
+            local_pdf_path = "quotation.pdf"
+            pdf.output(local_pdf_path)
+            b64 = base64.b64encode(open(local_pdf_path, "rb").read()).decode('latin-1')
             
-            b64 = base64.b64encode(pdf.output(dest='S').encode('latin-1')).decode('latin-1')
-            today_str = date.today().strftime('%d-%m-%Y')
             clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
             clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
-            filename = f"{clean_cust}_{clean_partner}_{today_str}.pdf"
-            href = f'<a href="data:application/octet-stream;base64,{b64}" download="{filename}"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px;">Download PDF</button></a>'
+            filename = f"{clean_cust}_{clean_partner}_{curr_date}.pdf"
+            
+            st.session_state.pdf_ready = True
+            st.session_state.pdf_b64 = b64
+            st.session_state.pdf_filename = filename
+            st.session_state.pdf_customer_name = customer_name
+            st.session_state.final_amount_val = f"{ft:,.2f}"
+            st.rerun()
+
+        if st.session_state.get("pdf_ready"):
+            href = f'<a href="data:application/octet-stream;base64,{st.session_state.pdf_b64}" download="{st.session_state.pdf_filename}"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px; margin-bottom:10px;">Download Quotation</button></a>'
             st.markdown(href, unsafe_allow_html=True)
-        if st.button("Back"): st.session_state.page = "material_listing"; st.rerun()
+
+            if st.button("Share on Whatsapp", use_container_width=True):
+                if not phone_number:
+                    st.error("Please enter a phone number.")
+                else:
+                    with st.spinner("Sharing quotation..."):
+                        try: 
+                            upload_url = "https://media.smsgupshup.com/GatewayAPI/rest"
+                            payload = {
+                                'method': 'UploadMedia',
+                                'media_type': 'document',
+                                'v': '1.1',
+                                'format': 'json',
+                                'auth_scheme': 'plain',
+                                'userid': '2000264220',
+                                'password': 'IakKOS7Ot'
+                            }
+                            files = [('media_file', ('quotation.pdf', open('quotation.pdf', 'rb'), 'application/pdf'))]
+                            r1 = requests.post(upload_url, data=payload, files=files)
+                            res1 = r1.json()
+
+                            if res1.get("response", {}).get("status") == "success":
+                                media_id = res1["response"]["id"]
+                                send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
+                                headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+                                data = {
+                                    'method': 'SENDMEDIAMESSAGE',
+                                    'send_to': phone_number,
+                                    'msg_type': 'DOCUMENT',
+                                    'isHSM': 'true',
+                                    'v': '1.1',
+                                    'format': 'json',
+                                    'auth_scheme': 'plain',
+                                    'userid': '2000264220',
+                                    'password': 'IakKOS7Ot',
+                                    'media_id': media_id,
+                                    'filename': 'Wakefit Wall Makeover Quotation.pdf',
+                                    'whatsAppTemplateId': '2216484149134300',
+                                    'var1': st.session_state.pdf_customer_name,
+                                    'var2': st.session_state.final_amount_val
+                                }
+                                r2 = requests.post(send_url, headers=headers, data=data)
+                                if r2.status_code == 200:
+                                    st.success("Shared successfully on WhatsApp!")
+                                else:
+                                    st.error(f"Failed to send message: {r2.text}")
+                            else:
+                                st.error("Media upload failed.")
+                        except Exception as e:
+                            st.error(f"An error occurred: {e}")
+        if st.button("🏠 Back to Design Select"):
+            st.session_state.page = "design_select"
+            st.session_state.pdf_ready = False
+            st.rerun()
     display_footer()
