@@ -1,14 +1,16 @@
-
 import streamlit as st
 import pandas as pd
 import os
-from datetime import date, datetime
+import random
+from datetime import date, datetime, timedelta
 from fpdf import FPDF
 import base64
 import requests
 
-st.set_page_config(page_title="Wakefit Selector", layout="centered")
+# Page Config
+st.set_page_config(page_title="Wakefit PWA", layout="centered")
 
+# Inject Custom CSS
 def local_css(file_name):
     if os.path.exists(file_name):
         with open(file_name) as f:
@@ -16,10 +18,24 @@ def local_css(file_name):
 
 local_css("style.css")
 
+# User Directories
+ADMIN_USERS = [
+    {"name": "Sandeep", "mobile": "9910223580"},
+    {"name": "Divya", "mobile": "7985919505"}
+]
+
+PARTNER_USERS = [
+    {"name": "Rajesh", "mobile": "7004410943"},
+    {"name": "Akash", "mobile": "8738098506"}
+]
+
+ALL_USERS = ADMIN_USERS + PARTNER_USERS
+
 # Google Sheet export configurations
 SHEET_ID = "12hPMROHUoKpkwbc00Z0asGd5m8D7IgoYwvAbfcICEuI"
 SHEET_NAME = "Roaster"
 
+# Load Data from Google Sheets
 @st.cache_data(ttl=600)
 def load_roaster_data():
     url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet={SHEET_NAME}"
@@ -32,12 +48,14 @@ def load_roaster_data():
         st.error(f"Error fetching sheet: {e}")
         return pd.DataFrame()
 
+# Load selector data
 @st.cache_data
 def load_selector_data():
     path = "design-material-mapping_19_1.xlsx"
     if not os.path.exists(path):
         path = "/content/design-material-mapping_19_1.xlsx"
     if not os.path.exists(path):
+        st.warning("Local mapping file not found. Creating a fresh fallback spreadsheet.")
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             pd.DataFrame({"design_code": ["D001"], "design_name": ["Sample Design"], "published": ["YES"], "active": ["YES"]}).to_excel(writer, sheet_name="Designs", index=False)
             pd.DataFrame({"material_crm_code": ["M001", "M002"], "material_name": ["Sample Material 1", "Sample Material 2"], "price": [100.0, 150.0]}).to_excel(writer, sheet_name="Materials", index=False)
@@ -46,7 +64,7 @@ def load_selector_data():
     designs = pd.read_excel(path, sheet_name=0)
     materials = pd.read_excel(path, sheet_name=1)
     mapping = pd.read_excel(path, sheet_name=2)
-    
+
     def clean_df(df):
         df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
         return df
@@ -60,24 +78,37 @@ def load_selector_data():
 try:
     df_design, df_material, df_mapping = load_selector_data()
 except Exception as e:
-    st.error(f"Error loading Excel: {e}")
+    st.error(f"Error loading configuration file: {e}")
 
+# Session State Init
 if "cart" not in st.session_state: st.session_state.cart = []
 if "page" not in st.session_state: st.session_state.page = "design_select"
-if "manual_entry_data" not in st.session_state: st.session_state.manual_entry_data = None
 if "selected_design" not in st.session_state: st.session_state.selected_design = None
 if "selected_design_name" not in st.session_state: st.session_state.selected_design_name = None
 if "selected_material_id" not in st.session_state: st.session_state.selected_material_id = None
-if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
-if "pdf_b64" not in st.session_state: st.session_state.pdf_b64 = ""
-if "pdf_filename" not in st.session_state: st.session_state.pdf_filename = ""
-if "final_amount_val" not in st.session_state: st.session_state.final_amount_val = ""
-if "pdf_customer_name" not in st.session_state: st.session_state.pdf_customer_name = ""
+if "login_authenticated" not in st.session_state: st.session_state.login_authenticated = False
+if "login_timestamp" not in st.session_state: st.session_state.login_timestamp = None
+if "current_user" not in st.session_state: st.session_state.current_user = None
+if "generated_otp" not in st.session_state: st.session_state.generated_otp = None
+if "otp_sent_to" not in st.session_state: st.session_state.otp_sent_to = None
 
+# Check login validity (30 minutes session lifecycle)
+if st.session_state.login_authenticated and st.session_state.login_timestamp:
+    elapsed = datetime.now() - st.session_state.login_timestamp
+    if elapsed > timedelta(minutes=30):
+        st.session_state.login_authenticated = False
+        st.session_state.login_timestamp = None
+        st.session_state.current_user = None
+        st.warning("Your session has expired. Please log in again.")
+
+# Helper to format SKU
 def format_sku(sku):
     sku_str = str(sku)
-    return f"{sku_str[:-4]}<b style='color: black;'>{sku_str[-4:]}</b>" if len(sku_str) > 4 else f"<b>{sku_str}</b>"
+    if len(sku_str) > 4:
+        return f"{sku_str[:-4]}<b style='color: black;'>{sku_str[-4:]}</b>"
+    return f"<b style='color: black;'>{sku_str}</b>"
 
+# Logo Display helper
 def display_logo():
     try:
         with open("wakefit logo.png", "rb") as f:
@@ -89,12 +120,84 @@ def display_logo():
 def display_footer():
     st.markdown("<br><hr><p style='text-align: center;'>© 2026 Wakefit. All Rights Reserved</p>", unsafe_allow_html=True)
 
-total_items = sum(item["qty"] for item in st.session_state.cart)
-if st.session_state.page not in ["catalog", "survey_page"]:
-    if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"):
-        st.session_state.page = "cart"
-        st.rerun()
+# Helper to send WA messages
+def send_whatsapp_otp(mobile, otp_code, username):
+    send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
+    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+    data = {
+        'method': 'SENDMEDIAMESSAGE',
+        'send_to': mobile,
+        'msg_type': 'TEXT',
+        'isHSM': 'true',
+        'v': '1.1',
+        'format': 'json',
+        'auth_scheme': 'plain',
+        'userid': '2000264220',
+        'password': 'IakKOS7Ot',
+        'whatsAppTemplateId': '6ea2ced9-b309-4082-b612-7cae556c7748',
+        'var1': username,
+        'var2': otp_code
+    }
+    try:
+        r2 = requests.post(send_url, headers=headers, data=data)
+        return r2.status_code == 200
+    except Exception as e:
+        st.error(f"WhatsApp API Error: {e}")
+        return False
 
+# --- LOGIN SCREEN PANEL ---
+if not st.session_state.login_authenticated:
+    display_logo()
+    st.title("🔒 Wakefit Portal Authentication")
+    st.markdown("### Enter your registered mobile number to receive a secure OTP.")
+    
+    input_mobile = st.text_input("Mobile Number", max_chars=10, key="login_mobile", placeholder="99102XXXXX")
+    
+    if st.button("Send OTP", use_container_width=True):
+        target_user = next((u for u in ALL_USERS if u["mobile"] == input_mobile.strip()), None)
+        if target_user:
+            otp_code = str(random.randint(1000, 9999))
+            st.session_state.generated_otp = otp_code
+            st.session_state.otp_sent_to = target_user
+            
+            with st.spinner("Sending secure OTP via WhatsApp..."):
+                success = send_whatsapp_otp(target_user["mobile"], otp_code, target_user["name"])
+                if success:
+                    st.success(f"OTP successfully dispatched to {target_user['name']}!")
+                else:
+                    st.warning(f"WhatsApp API transmission failed. [Dev Mode Bypass] Your OTP code is: {otp_code}")
+        else:
+            st.error("Not authorized. Your mobile number is not mapped to any administrator or partner profile.")
+
+    if st.session_state.otp_sent_to:
+        st.write("--- ")
+        entered_otp = st.text_input("Enter 4-Digit OTP", max_chars=4, key="entered_otp")
+        if st.button("Validate & Login", use_container_width=True):
+            if entered_otp.strip() == st.session_state.generated_otp:
+                st.session_state.login_authenticated = True
+                st.session_state.login_timestamp = datetime.now()
+                st.session_state.current_user = st.session_state.otp_sent_to
+                st.session_state.otp_sent_to = None
+                st.session_state.generated_otp = None
+                st.toast(f"Welcome back, {st.session_state.current_user['name']}!")
+                st.rerun()
+            else:
+                st.error("Incorrect OTP value entered. Please try again.")
+    display_footer()
+    st.stop()
+
+# UI Header
+def display_header():
+    total_items = sum(item["qty"] for item in st.session_state.cart)
+    st.markdown(f"<div style='padding-bottom:10px;text-align:right;font-size:14px;color:#1A237E;'>Signed in as: <b>{st.session_state.current_user['name']}</b></div>", unsafe_allow_html=True)
+    if st.session_state.page not in ["catalog", "survey_page"]:
+        if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"):
+            st.session_state.page = "cart"
+            st.rerun()
+
+display_header()
+
+# --- ROUTING ---
 if st.session_state.page == "catalog":
     st.title("Catalog Collection")
     if st.button("← Back to Home"):
@@ -137,6 +240,7 @@ elif st.session_state.page == "survey_page":
 
 elif st.session_state.page == "design_select":
     display_logo(); st.title("Wakefit Selector")
+    st.markdown(f"### Welcome **{st.session_state.current_user['name']}**!")
     col_h1, col_h2 = st.columns(2)
     if col_h1.button("📂 View Catalogs Collection", use_container_width=True):
         st.session_state.page = "catalog"; st.rerun()
@@ -191,7 +295,7 @@ elif st.session_state.page == "material_listing":
     display_logo()
     design_suffix = f" ({st.session_state.selected_design_name})" if st.session_state.selected_design_name else ""
     st.markdown(f"### Materials{design_suffix}", unsafe_allow_html=True)
-    if st.button("← Back", key="listing_back_top"):
+    if st.button("← Back", key="listing_back_top"): 
         st.session_state.page = "design_select"; st.rerun()
     m_crm_col = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
 
@@ -264,8 +368,7 @@ elif st.session_state.page == "cart":
     if not st.session_state.cart:
         st.info("Your cart is empty.")
         if st.button("Back"): st.session_state.page = "design_select"; st.rerun()
-    else:
-        st.subheader("🛒 Items in Cart")
+    else: 
         grand_total = 0
         for i, item in enumerate(st.session_state.cart):
             item_total = item["price"] * item["qty"]; grand_total += item_total
@@ -298,7 +401,7 @@ elif st.session_state.page == "cart":
             st.image(uploaded_file, caption="Uploaded Design Preview", use_container_width=True)
         col_clr, col_prnt = st.columns(2)
         if col_clr.button("🗑️ Clear Cart", type="primary", use_container_width=True): st.session_state.cart = []; st.rerun()
-        
+
         if col_prnt.button("🖨️ Print PDF", use_container_width=True):
             pdf = FPDF(); pdf.add_page(); pdf.image('wakefit logo.png', x=175, y=10, w=25)
             pdf.set_font("Arial", "B", 16); pdf.set_xy(30, 15); pdf.cell(0, 10, "Wakefit Quotation", 0, 1, "C"); pdf.ln(5)
@@ -348,11 +451,11 @@ elif st.session_state.page == "cart":
             local_pdf_path = "quotation.pdf"
             pdf.output(local_pdf_path)
             b64 = base64.b64encode(open(local_pdf_path, "rb").read()).decode('latin-1')
-            
+
             clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
             clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
             filename = f"{clean_cust}_{clean_partner}_{curr_date}.pdf"
-            
+
             st.session_state.pdf_ready = True
             st.session_state.pdf_b64 = b64
             st.session_state.pdf_filename = filename
@@ -369,7 +472,7 @@ elif st.session_state.page == "cart":
                     st.error("Please enter a phone number.")
                 else:
                     with st.spinner("Sharing quotation..."):
-                        try: 
+                        try:
                             upload_url = "https://media.smsgupshup.com/GatewayAPI/rest"
                             payload = {
                                 'method': 'UploadMedia',
