@@ -42,10 +42,8 @@ def load_roaster_data():
 def load_selector_data():
     path = "design-material-mapping_19_1.xlsx"
     if not os.path.exists(path):
-        # Check fallback path
         path = "/content/design-material-mapping_19_1.xlsx"
     if not os.path.exists(path):
-        # Hard-coded local path fallback to prevent startup crash
         path = "design-material-mapping_19_1.xlsx"
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             pd.DataFrame({"design_code": ["D001"], "design_name": ["Sample Design"], "published": ["YES"], "active": ["YES"]}).to_excel(writer, sheet_name="Designs", index=False)
@@ -300,7 +298,6 @@ else:
                             sel_attr2 = col_attr2.selectbox(f"Size", ["10mm", "12mm", "15mm", "20mm"], key=f"trim_size_{i}")
                         else:
                             sel_attr2 = col_attr2.selectbox(f"Size", ["6mm", "12mm", "18mm"], key=f"trim_size_{i}")
-trim_size_{i}")
                     elif is_bidding:
                         col_attr1, col_attr2 = st.columns(2)
                         sel_attr1 = col_attr1.selectbox(f"Material", ["WPC", "PVC"], key=f"bid_mat_{i}")
