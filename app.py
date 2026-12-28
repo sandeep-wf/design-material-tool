@@ -137,10 +137,10 @@ if not st.session_state.logged_in:
     login_method = st.radio("Choose Login Method", ["PIN Login", "WhatsApp OTP Login"], index=0)
 
     if login_method == "PIN Login":
-        profile = st.selectbox("Select Profile", ["Admin", "Rajesh", "Aakash"])
+        profile = st.selectbox("Select Profile", ["Admin", "Rajesh", "Akash"])
         pin_input = st.text_input("Enter PIN", type="password")
         if st.button("Sign In with PIN", use_container_width=True):
-            credentials = {"Admin": "0000", "Rajesh": "1234", "Aakash": "0987"}
+            credentials = {"Admin": "0000", "Rajesh": "1234", "Akash": "0987"}
             if credentials.get(profile) == pin_input:
                 st.session_state.logged_in = True
                 st.session_state.current_user = profile
