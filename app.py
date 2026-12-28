@@ -71,6 +71,7 @@ except Exception as e:
 
 # Session State Init
 if "logged_in" not in st.session_state: st.session_state.logged_in = False
+if "current_user" not in st.session_state: st.session_state.current_user = None
 if "cart" not in st.session_state: st.session_state.cart = []
 if "page" not in st.session_state: st.session_state.page = "design_select"
 if "selected_design" not in st.session_state: st.session_state.selected_design = None
@@ -132,9 +133,9 @@ def send_whatsapp_otp(mobile, otp_code, username):
 if not st.session_state.logged_in:
     display_logo()
     st.title("🔑 Wakefit Selector Sign In")
-    
+
     login_method = st.radio("Choose Login Method", ["PIN Login", "WhatsApp OTP Login"], index=0)
-    
+
     if login_method == "PIN Login":
         profile = st.selectbox("Select Profile", ["Admin", "Rajesh", "Aakash"])
         pin_input = st.text_input("Enter PIN", type="password")
@@ -142,11 +143,12 @@ if not st.session_state.logged_in:
             credentials = {"Admin": "0000", "Rajesh": "1234", "Aakash": "0987"}
             if credentials.get(profile) == pin_input:
                 st.session_state.logged_in = True
+                st.session_state.current_user = profile
                 st.success(f"Logged in successfully as {profile}!")
                 st.rerun()
             else:
                 st.error("Invalid PIN entered.")
-                
+
     else:
         mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
         username_input = st.text_input("Your Name")
@@ -170,6 +172,7 @@ if not st.session_state.logged_in:
             if st.button("Verify & Login", use_container_width=True):
                 if otp_entry == st.session_state.sent_otp:
                     st.session_state.logged_in = True
+                    st.session_state.current_user = username_input
                     st.success("Authenticated Successfully!")
                     st.session_state.sent_otp = None
                     st.rerun()
@@ -210,13 +213,23 @@ else:
             df_roaster = load_roaster_data()
         selected_date = c_cal.date_input("📅 Filter Date:", value=date.today())
         if not df_roaster.empty:
+            # Filter Date
             filt = df_roaster[df_roaster["date"] == pd.to_datetime(selected_date)]
+            
+            # Filter based on identity (Admin vs Partner)
+            current_user = st.session_state.get("current_user", "")
+            is_admin = str(current_user).strip().lower() == "admin"
+            
+            if not is_admin and "cp name" in filt.columns:
+                # Only show rows matching the logged-in partner name (case-insensitive comparison)
+                filt = filt[filt["cp name"].astype(str).str.strip().str.lower() == str(current_user).strip().lower()]
+
             st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
             if not filt.empty:
                 cols = [c for c in ["cp name", "customer name", "address", "pincode", "time"] if c in df_roaster.columns]
                 st.dataframe(filt[cols], use_container_width=True, hide_index=True)
             else:
-                st.info("No surveys for this date.")
+                st.info("No surveys for this date or user.")
         display_footer()
 
     elif st.session_state.page == "design_select":
@@ -267,7 +280,7 @@ else:
                     st.session_state.selected_design = None
                     st.session_state.selected_design_name = "Manual Entry Selection"
                     st.session_state.page = "material_listing"; st.rerun()
-                else: 
+                else:
                     st.error("Please enter both Product Name and Code.")
         display_footer()
 
@@ -453,8 +466,8 @@ else:
                     if not phone_number:
                         st.error("Please enter a phone number.")
                     else:
-                        with st.spinner("Sharing quotation..."):
-                            try: 
+                        with st.spinner("Sharing quotation... "):
+                            try:
                                 upload_url = "https://media.smsgupshup.com/GatewayAPI/rest"
                                 payload = {
                                     'method': 'UploadMedia',
