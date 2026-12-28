@@ -217,6 +217,10 @@ else:
             filt = df_roaster[df_roaster["date"] == pd.to_datetime(selected_date)]
             current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
             if current_username and "admin" not in current_username:
+                partner_col = df_roaster.columns[0]
+                filt = filt[filt[partner_col].astype(str).str.strip().str.lower() == current_username]
+            current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
+            if current_username and "admin" not in current_username:
                 cp_col = [c for c in df_roaster.columns if "cp" in c and "name" in c]
                 if cp_col:
                     filt = filt[filt[cp_col[0]].astype(str).str.strip().str.lower() == current_username]
