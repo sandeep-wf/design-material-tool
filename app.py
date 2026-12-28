@@ -76,8 +76,6 @@ if "page" not in st.session_state: st.session_state.page = "design_select"
 if "selected_design" not in st.session_state: st.session_state.selected_design = None
 if "selected_design_name" not in st.session_state: st.session_state.selected_design_name = None
 if "selected_material_id" not in st.session_state: st.session_state.selected_material_id = None
-if "manual_entry_data" not in st.session_state: st.session_state.manual_entry_data = None
-if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
 
 # Helper to format SKU
 def format_sku(sku):
@@ -132,33 +130,51 @@ def send_whatsapp_otp(mobile, otp_code, username):
 
 # --- ROUTING ---
 if not st.session_state.logged_in:
+    display_logo()
     st.title("🔑 Wakefit Selector Sign In")
-    mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
-    username_input = st.text_input("Your Name")
-
-    if "sent_otp" not in st.session_state:
-        st.session_state.sent_otp = None
-
-    if st.session_state.sent_otp is None:
-        if st.button("Request OTP"):
-            if len(mobile_num) >= 10 and username_input.strip() != "":
-                generated_otp = str(random.randint(1000, 9999))
-                st.session_state.sent_otp = generated_otp
-                if send_whatsapp_otp(mobile_num, generated_otp, username_input):
-                    st.success("OTP Code sent successfully via WhatsApp!")
-                else:
-                    st.error("Failed to send OTP via WhatsApp. Check API connection.")
-            else:
-                st.error("Please enter a valid mobile number and user name.")
-    else:
-        otp_entry = st.text_input("Enter OTP Code")
-        if st.button("Verify & Login"):
-            if otp_entry == st.session_state.sent_otp:
+    
+    login_method = st.radio("Choose Login Method", ["PIN Login", "WhatsApp OTP Login"], index=0)
+    
+    if login_method == "PIN Login":
+        profile = st.selectbox("Select Profile", ["Admin", "Rajesh", "Aakash"])
+        pin_input = st.text_input("Enter PIN", type="password")
+        if st.button("Sign In with PIN", use_container_width=True):
+            credentials = {"Admin": "0000", "Rajesh": "1234", "Aakash": "0987"}
+            if credentials.get(profile) == pin_input:
                 st.session_state.logged_in = True
-                st.success("Authenticated Successfully!")
+                st.success(f"Logged in successfully as {profile}!")
                 st.rerun()
             else:
-                st.error("Incorrect OTP code entered.")
+                st.error("Invalid PIN entered.")
+                
+    else:
+        mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
+        username_input = st.text_input("Your Name")
+
+        if "sent_otp" not in st.session_state:
+            st.session_state.sent_otp = None
+
+        if st.session_state.sent_otp is None:
+            if st.button("Request OTP", use_container_width=True):
+                if len(mobile_num) >= 10 and username_input.strip() != "":
+                    generated_otp = str(random.randint(1000, 9999))
+                    st.session_state.sent_otp = generated_otp
+                    if send_whatsapp_otp(mobile_num, generated_otp, username_input):
+                        st.success("OTP Code sent successfully via WhatsApp!")
+                    else:
+                        st.error("Failed to send OTP via WhatsApp. Check API connection.")
+                else:
+                    st.error("Please enter a valid mobile number and user name.")
+        else:
+            otp_entry = st.text_input("Enter OTP Code")
+            if st.button("Verify & Login", use_container_width=True):
+                if otp_entry == st.session_state.sent_otp:
+                    st.session_state.logged_in = True
+                    st.success("Authenticated Successfully!")
+                    st.session_state.sent_otp = None
+                    st.rerun()
+                else:
+                    st.error("Incorrect OTP code entered.")
 
 else:
     display_header()
@@ -173,7 +189,7 @@ else:
             "Charcoal": "https://drive.google.com/file/d/1nkRSJwNA1FIoLCrP9yE9BCVaV1a73Tzj/view?usp=drive_link",
             "CPC": "https://drive.google.com/file/d/1c0WObYpi0PPjRS_r4wVmpeAhxZyw0X0G/view?usp=drive_link",
             "3D Panels": "https://drive.google.com/file/d/1B5pRYLtBSZpn6dYe0TdioF2ZZ8R5Pi8B/view?usp=drive_link",
-            "Designs": "https://drive.google.com/file/d/1eiQKpIr6PiECQ25xGMalA3cMdnip_Qk6/view",
+            "Designs": "https://drive.google.com/file/d/1LNeHU4vL-hTFk00yT3nexyaw5thEwqa8/view?usp=drive_link",
             "Past Work": "https://drive.google.com/file/d/11Xh3uKRSB5P6sqfWi1nqIEJyJ9ZPXBZJ/view?usp=drive_link"
         }
         for lbl, url in catalogs.items():
@@ -251,7 +267,7 @@ else:
                     st.session_state.selected_design = None
                     st.session_state.selected_design_name = "Manual Entry Selection"
                     st.session_state.page = "material_listing"; st.rerun()
-                else:
+                else: 
                     st.error("Please enter both Product Name and Code.")
         display_footer()
 
@@ -419,7 +435,9 @@ else:
                 pdf.output(local_pdf_path)
                 b64 = base64.b64encode(open(local_pdf_path, "rb").read()).decode('latin-1')
 
-                filename = f"{clean_cust}_{clean_partner}_{curr_date}.pdf"
+                clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
+                clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
+                filename = f" {clean_cust}_{clean_partner}_{curr_date}.pdf"
                 st.session_state.pdf_ready = True
                 st.session_state.pdf_b64 = b64
                 st.session_state.pdf_filename = filename
@@ -436,7 +454,7 @@ else:
                         st.error("Please enter a phone number.")
                     else:
                         with st.spinner("Sharing quotation..."):
-                            try:
+                            try: 
                                 upload_url = "https://media.smsgupshup.com/GatewayAPI/rest"
                                 payload = {
                                     'method': 'UploadMedia',
