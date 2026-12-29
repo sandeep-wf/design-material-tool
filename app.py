@@ -235,8 +235,50 @@ else:
 
             st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
             if not filt.empty:
-                cols = [c for c in ["cp name", "customer name", "address", "pincode", "time"] if c in df_roaster.columns]
-                st.dataframe(filt[cols], use_container_width=True, hide_index=True)
+                display_df = pd.DataFrame()
+                
+                # 1st Column: Customer Name
+                col_cust = [c for c in df_roaster.columns if 'customer' in c.lower()]
+                cust_col = col_cust[0] if col_cust else 'customer name'
+                display_df['Customer Name'] = filt[cust_col] if cust_col in filt.columns else ""
+                
+                # 2nd Column: Customer Mobile Number
+                col_phone = [c for c in df_roaster.columns if any(x in c.lower() for x in ['phone', 'mobile', 'contact'])]
+                phone_col = col_phone[0] if col_phone else 'phone'
+                display_df['Mobile Number'] = filt[phone_col] if phone_col in filt.columns else ""
+                
+                # 3rd Column: Time
+                col_time = [c for c in df_roaster.columns if 'time' in c.lower()]
+                time_col = col_time[0] if col_time else 'time'
+                display_df['Time'] = filt[time_col] if time_col in filt.columns else ""
+                
+                # 4th Column: Location (Google Maps Link)
+                col_addr = [c for c in df_roaster.columns if any(x in c.lower() for x in ['address', 'location', 'map'])]
+                addr_col = col_addr[0] if col_addr else 'address'
+                
+                def make_gmaps_url(addr):
+                    if pd.isna(addr) or str(addr).strip() == "":
+                        return ""
+                    return f"https://www.google.com/maps/search/?api=1&query={requests.utils.quote(str(addr).strip())}"
+                
+                if addr_col in filt.columns:
+                    display_df['Location'] = filt[addr_col].apply(make_gmaps_url)
+                else:
+                    display_df['Location'] = ""
+                
+                st.dataframe(
+                    display_df,
+                    column_config={
+                        "Location": st.column_config.LinkColumn(
+                            "Location",
+                            validate="^https://.*",
+                            max_chars=100,
+                            display_text="Click here"
+                        )
+                    },
+                    use_container_width=True,
+                    hide_index=True
+                )
             else:
                 st.info("No surveys for this date or user.")
         display_footer()
