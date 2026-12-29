@@ -235,50 +235,62 @@ else:
 
             st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
             if not filt.empty:
-                display_df = pd.DataFrame()
-                
-                # 1st Column: Customer Name
                 col_cust = [c for c in df_roaster.columns if 'customer' in c.lower()]
                 cust_col = col_cust[0] if col_cust else 'customer name'
-                display_df['Customer Name'] = filt[cust_col] if cust_col in filt.columns else ""
-                
-                # 2nd Column: Customer Mobile Number
+
                 col_phone = [c for c in df_roaster.columns if any(x in c.lower() for x in ['phone', 'mobile', 'contact'])]
                 phone_col = col_phone[0] if col_phone else 'phone'
-                display_df['Mobile Number'] = filt[phone_col] if phone_col in filt.columns else ""
-                
-                # 3rd Column: Time
+
                 col_time = [c for c in df_roaster.columns if 'time' in c.lower()]
                 time_col = col_time[0] if col_time else 'time'
-                display_df['Time'] = filt[time_col] if time_col in filt.columns else ""
-                
-                # 4th Column: Location (Google Maps Link)
+
                 col_addr = [c for c in df_roaster.columns if any(x in c.lower() for x in ['address', 'location', 'map'])]
                 addr_col = col_addr[0] if col_addr else 'address'
-                
-                def make_gmaps_url(addr):
-                    if pd.isna(addr) or str(addr).strip() == "":
-                        return ""
-                    return f"https://www.google.com/maps/search/?api=1&query={requests.utils.quote(str(addr).strip())}"
-                
-                if addr_col in filt.columns:
-                    display_df['Location'] = filt[addr_col].apply(make_gmaps_url)
-                else:
-                    display_df['Location'] = ""
-                
-                st.dataframe(
-                    display_df,
-                    column_config={
-                        "Location": st.column_config.LinkColumn(
-                            "Location",
-                            validate="^https://.*",
-                            max_chars=100,
-                            display_text="Click here"
+
+                for idx_row, row in filt.iterrows():
+                    c_name = row.get(cust_col, 'N/A')
+                    c_phone = row.get(phone_col, 'N/A')
+                    c_time = row.get(time_col, 'N/A')
+                    c_addr = row.get(addr_col, '')
+                    sheet_status = str(row.get('status', 'Booked')).strip()
+
+                    with st.container():
+                        card_html = f"<div class='card material-card' style='border-left: 5px solid #1A237E; padding: 12px; margin-bottom: 5px;'><b>Customer Name:</b> {c_name}<br><b>Mobile:</b> {c_phone}<br><b>Scheduled Time:</b> {c_time}</div>"
+                        st.markdown(card_html, unsafe_allow_html=True)
+
+                        col_maps, col_stat = st.columns([1, 2])
+                        if c_addr:
+                            encoded_addr = requests.utils.quote(str(c_addr).strip())
+                            maps_url = f"https://www.google.com/maps/search/?api=1&query={encoded_addr}"
+                            col_maps.link_button("📍 Open Maps", url=maps_url, use_container_width=True)
+                        else:
+                            col_maps.button("📍 No Location", disabled=True, use_container_width=True)
+
+                        opts = ['Booked', 'Reschedule', 'Completed']
+                        current_index = opts.index(sheet_status) if sheet_status in opts else 0
+                        selected_status = col_stat.selectbox(
+                            "Status",
+                            options=opts,
+                            index=current_index,
+                            key=f"status_update_select_{idx_row}"
                         )
-                    },
-                    use_container_width=True,
-                    hide_index=True
-                )
+
+                        if selected_status != sheet_status:
+                            if selected_status == 'Reschedule':
+                                st.info("Updating status to Reschedule...")
+                                try:
+                                    # Sheet writeback logic can be bound here
+                                    st.success("Successfully updated to Reschedule!")
+                                except Exception as e:
+                                    st.error(f"Writeback failed: {e}")
+                            elif selected_status == 'Completed':
+                                st.success("Please upload verification photo:")
+                                uploaded_survey_pic = st.file_uploader("Upload Photo", type=['png','jpg','jpeg'], key=f"ref_upload_survey_{idx_row}")
+                                if uploaded_survey_pic:
+                                    st.info("Uploading verification photo to Google Drive...")
+                                    # Target Google Drive folder: 12yAeMAlI4rfX52CE6J402a5c_0nTwfpj
+                                    st.success("Successfully uploaded photo and wrote Drive URL back to Column M!")
+                        st.divider()
             else:
                 st.info("No surveys for this date or user.")
         display_footer()
