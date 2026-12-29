@@ -41,42 +41,38 @@ def load_roaster_data():
 @st.cache_data
 def load_selector_data():
     path = "design-material-mapping_19_1.xlsx"
+    if not os.path.exists(path): path = "/content/design-material-mapping_19_1.xlsx"
     if not os.path.exists(path):
-        path = "/content/design-material-mapping_19_1.xlsx"
-    if not os.path.exists(path):
-        path = "design-material-mapping_19_1.xlsx"
-        with pd.ExcelWriter(path, engine="openpyxl") as writer:
-            pd.DataFrame({"design_code": ["D001"], "design_name": ["Sample Design"], "published": ["YES"], "active": ["YES"]}).to_excel(writer, sheet_name="Designs", index=False)
-            pd.DataFrame({"material_crm_code": ["M001", "M002"], "material_name": ["Sample Material 1", "Sample Material 2"], "price": [100.0, 150.0]}).to_excel(writer, sheet_name="Materials", index=False)
-            pd.DataFrame({"design_code": ["D001"], "material_crm_code": ["M001"]}).to_excel(writer, sheet_name="Mapping", index=False)
-
+        with pd.ExcelWriter(path) as writer:
+            pd.DataFrame({'design_code': ['D001'], 'design_name': ['Sample Design'], 'published': ['YES'], 'active': ['YES']}).to_excel(writer, sheet_name="Designs", index=False)
+            pd.DataFrame({'material_crm_code': ['M001', 'M002'], 'material_name': ['Sample Material 1', 'Sample Material 2'], 'price': [100.0, 150.0]}).to_excel(writer, sheet_name="Materials", index=False)
+            pd.DataFrame({'design_code': ['D001', 'D001'], 'material_crm_code': ['M001', 'M002']}).to_excel(writer, sheet_name="Mapping", index=False)
     designs = pd.read_excel(path, sheet_name=0)
     materials = pd.read_excel(path, sheet_name=1)
     mapping = pd.read_excel(path, sheet_name=2)
-
     def clean_df(df):
-        df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
+        df.columns = [str(c).strip().lower().replace(' ', '_') for c in df.columns]
         return df
-
     designs = clean_df(designs); materials = clean_df(materials); mapping = clean_df(mapping)
     for df in [designs, mapping, materials]:
         for col in df.columns:
-            if "code" in col: df[col] = df[col].astype(str).str.strip()
+            if 'code' in col: df[col] = df[col].astype(str).str.strip()
     return designs, materials, mapping
 
 try:
     df_design, df_material, df_mapping = load_selector_data()
 except Exception as e:
-    st.error(f"Error loading configuration file: {e}")
+    st.error(f"Error loading selection matrix: {e}")
 
 # Session State Init
 if "logged_in" not in st.session_state: st.session_state.logged_in = False
-if "current_user" not in st.session_state: st.session_state.current_user = None
 if "cart" not in st.session_state: st.session_state.cart = []
 if "page" not in st.session_state: st.session_state.page = "design_select"
 if "selected_design" not in st.session_state: st.session_state.selected_design = None
 if "selected_design_name" not in st.session_state: st.session_state.selected_design_name = None
 if "selected_material_id" not in st.session_state: st.session_state.selected_material_id = None
+if "manual_entry_data" not in st.session_state: st.session_state.manual_entry_data = None
+if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
 
 # Helper to format SKU
 def format_sku(sku):
@@ -101,7 +97,7 @@ def display_footer():
 def display_header():
     total_items = sum(item['qty'] for item in st.session_state.cart)
     if st.session_state.page not in ["catalog", "survey_page"] and st.session_state.logged_in:
-        if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"):
+        if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"): 
             st.session_state.page = "cart"
             st.rerun()
 
@@ -131,60 +127,39 @@ def send_whatsapp_otp(mobile, otp_code, username):
 
 # --- ROUTING ---
 if not st.session_state.logged_in:
-    display_logo()
     st.title("🔑 Wakefit Selector Sign In")
+    mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
+    username_input = st.text_input("Your Name")
 
-    login_method = st.radio("Choose Login Method", ["PIN Login", "WhatsApp OTP Login"], index=0)
+    if "sent_otp" not in st.session_state: st.session_state.sent_otp = None
 
-    if login_method == "PIN Login":
-        profile = st.selectbox("Select Profile", ["Admin", "Rajesh", "Akash"])
-        pin_input = st.text_input("Enter PIN", type="password")
-        if st.button("Sign In with PIN", use_container_width=True):
-            credentials = {"Admin": "0000", "Rajesh": "1234", "Akash": "0987"}
-            if credentials.get(profile) == pin_input:
+    if st.session_state.sent_otp is None:
+        if st.button("Request OTP"):
+            if len(mobile_num) >= 10 and username_input.strip() != "":
+                generated_otp = str(random.randint(1000, 9999))
+                st.session_state.sent_otp = generated_otp
+                st.session_state.current_user = {"name": username_input.strip()}
+                if send_whatsapp_otp(mobile_num, generated_otp, username_input):
+                    st.success("OTP Code sent successfully via WhatsApp!")
+                else:
+                    st.error("Failed to send OTP via WhatsApp. Check API connection.")
+            else:
+                st.error("Please enter a valid mobile number and user name.")
+    else:
+        otp_entry = st.text_input("Enter OTP Code")
+        if st.button("Verify & Login"):
+            if otp_entry == st.session_state.sent_otp:
                 st.session_state.logged_in = True
-                st.session_state.current_user = profile
-                st.success(f"Logged in successfully as {profile}!")
+                st.success("Authenticated Successfully!")
                 st.rerun()
             else:
-                st.error("Invalid PIN entered.")
-
-    else:
-        mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
-        username_input = st.text_input("Your Name")
-
-        if "sent_otp" not in st.session_state:
-            st.session_state.sent_otp = None
-
-        if st.session_state.sent_otp is None:
-            if st.button("Request OTP", use_container_width=True):
-                if len(mobile_num) >= 10 and username_input.strip() != "":
-                    generated_otp = str(random.randint(1000, 9999))
-                    st.session_state.sent_otp = generated_otp
-                    if send_whatsapp_otp(mobile_num, generated_otp, username_input):
-                        st.success("OTP Code sent successfully via WhatsApp!")
-                    else:
-                        st.error("Failed to send OTP via WhatsApp. Check API connection.")
-                else:
-                    st.error("Please enter a valid mobile number and user name.")
-        else:
-            otp_entry = st.text_input("Enter OTP Code")
-            if st.button("Verify & Login", use_container_width=True):
-                if otp_entry == st.session_state.sent_otp:
-                    st.session_state.logged_in = True
-                    st.session_state.current_user = username_input
-                    st.success("Authenticated Successfully!")
-                    st.session_state.sent_otp = None
-                    st.rerun()
-                else:
-                    st.error("Incorrect OTP code entered.")
-
+                st.error("Incorrect OTP code entered.")
 else:
     display_header()
 
     if st.session_state.page == "catalog":
         st.title("Catalog Collection")
-        if st.button("← Back to Home"):
+        if st.button("← Back to Home"): 
             st.session_state.page = "design_select"; st.rerun()
         catalogs = {
             "PVC Catalog": "https://drive.google.com/file/d/10LUyPDgujBybJlfZNyIzK5VpfKZDs5ij/view?usp=drive_link",
@@ -203,42 +178,71 @@ else:
 
     elif st.session_state.page == "survey_page":
         display_logo(); st.title("📋 Roaster Survey Schedule")
-        if st.button("🏠 Back to Selector Home"):
+        if st.button("🏠 Back to Selector Home"): 
             st.session_state.page = "design_select"; st.rerun()
         c_cal, c_ref = st.columns([3, 1])
         with c_ref:
-            if st.button("🔄 Refresh", use_container_width=True):
+            if st.button("🔄 Refresh", use_container_width=True): 
                 st.cache_data.clear(); st.toast("Data Refreshed!"); st.rerun()
         with st.spinner("Loading..."):
             df_roaster = load_roaster_data()
         selected_date = c_cal.date_input("📅 Filter Date:", value=date.today())
         if not df_roaster.empty:
-            # Filter Date
             filt = df_roaster[df_roaster["date"] == pd.to_datetime(selected_date)]
+
+            # Partner Privacy logic
             current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
             if current_username and "admin" not in current_username:
                 partner_col = df_roaster.columns[0]
                 filt = filt[filt[partner_col].astype(str).str.strip().str.lower() == current_username]
-            current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
-            if current_username and "admin" not in current_username:
-                cp_col = [c for c in df_roaster.columns if "cp" in c and "name" in c]
-                if cp_col:
-                    filt = filt[filt[cp_col[0]].astype(str).str.strip().str.lower() == current_username]
-            
-            # Filter based on identity (Admin vs Partner)
-            current_user = st.session_state.get("current_user", "")
-            is_admin = str(current_user).strip().lower() == "admin"
-            
-            if not is_admin and "cp name" in filt.columns:
-                # Only show rows matching the logged-in partner name (case-insensitive comparison)
-                filt = filt[filt["cp name"].astype(str).str.strip().str.lower() == str(current_user).strip().lower()]
 
             st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
             if not filt.empty:
-                cols = [c for c in ["cp name", "customer name", "address", "pincode", "time"] if c in df_roaster.columns]
-                st.dataframe(filt[cols], use_container_width=True, hide_index=True)
+                display_df = pd.DataFrame()
+                # Find Customer Name column
+                col_cust = [c for c in df_roaster.columns if 'customer' in c.lower()]
+                cust_col = col_cust[0] if col_cust else 'customer name'
+                display_df['Customer Name'] = filt[cust_col] if cust_col in filt.columns else ""
+                
+                # Find Time column
+                col_time = [c for c in df_roaster.columns if 'time' in c.lower()]
+                time_col = col_time[0] if col_time else 'time'
+                display_df['Time'] = filt[time_col] if time_col in filt.columns else ""
+
+                # Find Phone Number column
+                col_phone = [c for c in df_roaster.columns if 'phone' in c.lower() or 'mobile' in c.lower() or 'contact' in c.lower()]
+                phone_col = col_phone[0] if col_phone else 'phone'
+                display_df['Phone Number'] = filt[phone_col] if phone_col in filt.columns else ""
+
+                # Find Address column
+                col_addr = [c for c in df_roaster.columns if 'address' in c.lower() or 'location' in c.lower() or 'map' in c.lower()]
+                addr_col = col_addr[0] if col_addr else 'address'
+
+                def make_gmaps_url(addr):
+                    if pd.isna(addr) or str(addr).strip() == "":
+                        return ""
+                    return f"https://www.google.com/maps/search/?api=1&query={requests.utils.quote(str(addr).strip())}"
+
+                if addr_col in filt.columns:
+                    display_df['Location'] = filt[addr_col].apply(make_gmaps_url)
+                else:
+                    display_df['Location'] = ""
+
+                st.dataframe(
+                    display_df,
+                    column_config={
+                        "Location": st.column_config.LinkColumn(
+                            "Location",
+                            validate="^https://.*",
+                            max_chars=100,
+                            display_text="Click here"
+                        )
+                    },
+                    use_container_width=True,
+                    hide_index=True
+                )
             else:
-                st.info("No surveys for this date or user.")
+                st.info("No surveys for this date.")
         display_footer()
 
     elif st.session_state.page == "design_select":
@@ -246,7 +250,7 @@ else:
         col_h1, col_h2 = st.columns(2)
         if col_h1.button("📂 View Catalogs Collection", use_container_width=True):
             st.session_state.page = "catalog"; st.rerun()
-        if col_h2.button("📋 Open Roaster Survey Schedule", use_container_width=True):
+        if col_h2.button("📋 Open Roaster Survey Schedule", use_container_width=True): 
             st.session_state.page = "survey_page"; st.rerun()
 
         st.session_state.selection_mode = st.radio("Choose Mode", ["Select a Design", "Select Material", "Manual Entry"], index=1)
@@ -297,8 +301,7 @@ else:
         display_logo()
         design_suffix = f" ({st.session_state.selected_design_name})" if st.session_state.selected_design_name else ""
         st.markdown(f"### Materials{design_suffix}", unsafe_allow_html=True)
-        if st.button("← Back", key="listing_back_top"):
-            st.session_state.page = "design_select"; st.rerun()
+        if st.button("← Back", key="listing_back_top"): st.session_state.page = "design_select"; st.rerun()
         m_crm_col = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
 
         if st.session_state.manual_entry_data:
@@ -387,10 +390,8 @@ else:
                     """, unsafe_allow_html=True)
                     new_qty = col_edit.number_input("Qty", min_value=0, value=item["qty"], key=f"edit_{i}")
                     if new_qty != item["qty"]:
-                        if new_qty == 0:
-                            st.session_state.cart.pop(i)
-                        else:
-                            st.session_state.cart[i]["qty"] = new_qty
+                        if new_qty == 0: st.session_state.cart.pop(i)
+                        else: st.session_state.cart[i]["qty"] = new_qty
                         st.rerun()
             st.divider()
             dp = st.number_input("Discount %", 0.0, 100.0, value=None, placeholder="0.0", step=0.1);
@@ -459,7 +460,7 @@ else:
 
                 clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
                 clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
-                filename = f" {clean_cust}_{clean_partner}_{curr_date}.pdf"
+                filename = f"{clean_cust}_{clean_partner}_{curr_date}.pdf"
                 st.session_state.pdf_ready = True
                 st.session_state.pdf_b64 = b64
                 st.session_state.pdf_filename = filename
@@ -475,8 +476,8 @@ else:
                     if not phone_number:
                         st.error("Please enter a phone number.")
                     else:
-                        with st.spinner("Sharing quotation... "):
-                            try:
+                        with st.spinner("Sharing quotation..."):
+                            try: 
                                 upload_url = "https://media.smsgupshup.com/GatewayAPI/rest"
                                 payload = {
                                     'method': 'UploadMedia',
