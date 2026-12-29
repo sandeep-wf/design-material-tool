@@ -2,15 +2,14 @@
 import streamlit as st
 import pandas as pd
 import os
-from datetime import date, datetime
+from datetime import date
 from fpdf import FPDF
 import base64
 import requests
 import json
-import random
 
 # Page Config
-st.set_page_config(page_title="Wakefit Selector PWA", layout="centered")
+st.set_page_config(page_title="Wakefit PWA", layout="centered")
 
 # Inject Custom CSS
 def local_css(file_name):
@@ -20,33 +19,16 @@ def local_css(file_name):
 
 local_css("style.css")
 
-# Google Sheet configuration for Roaster
-SHEET_ID = "12hPMROHUoKpkwbc00Z0asGd5m8D7IgoYwvAbfcICEuI"
-SHEET_NAME = "Roaster"
-
-# Load Data from Google Sheets for Roaster
-@st.cache_data(ttl=600)
-def load_roaster_data():
-    url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet={SHEET_NAME}"
-    try:
-        df = pd.read_csv(url)
-        df.columns = [str(col).strip().lower() for col in df.columns]
-        df["date"] = pd.to_datetime(df["date"], errors="coerce")
-        return df
-    except Exception as e:
-        st.error(f"Error fetching roaster sheet: {e}")
-        return pd.DataFrame()
-
-# Load selector data
+# Load Data
 @st.cache_data
-def load_selector_data():
+def load_data():
     path = "design-material-mapping_19_1.xlsx"
     if not os.path.exists(path): path = "/content/design-material-mapping_19_1.xlsx"
     if not os.path.exists(path):
         with pd.ExcelWriter(path) as writer:
-            pd.DataFrame({'design_code': ['D001'], 'design_name': ['Sample Design'], 'published': ['YES'], 'active': ['YES']}).to_excel(writer, sheet_name="Designs", index=False)
-            pd.DataFrame({'material_crm_code': ['M001', 'M002'], 'material_name': ['Sample Material 1', 'Sample Material 2'], 'price': [100.0, 150.0]}).to_excel(writer, sheet_name="Materials", index=False)
-            pd.DataFrame({'design_code': ['D001', 'D001'], 'material_crm_code': ['M001', 'M002']}).to_excel(writer, sheet_name="Mapping", index=False)
+            pd.DataFrame({'design_code': ['D001'], 'design_name': ['Sample Design'], 'published': ['YES'], 'active': ['YES']}).to_excel(writer, sheet_name=0, index=False)
+            pd.DataFrame({'material_crm_code': ['M001', 'M002'], 'material_name': ['Sample Material 1', 'Sample Material 2'], 'price': [100.0, 150.0]}).to_excel(writer, sheet_name=1, index=False)
+            pd.DataFrame({'design_code': ['D001', 'D001'], 'material_crm_code': ['M001', 'M002']}).to_excel(writer, sheet_name=2, index=False)
     designs = pd.read_excel(path, sheet_name=0)
     materials = pd.read_excel(path, sheet_name=1)
     mapping = pd.read_excel(path, sheet_name=2)
@@ -60,424 +42,219 @@ def load_selector_data():
     return designs, materials, mapping
 
 try:
-    df_design, df_material, df_mapping = load_selector_data()
+    df_design, df_material, df_mapping = load_data()
 except Exception as e:
-    st.error(f"Error loading selection matrix: {e}")
+    st.error(f"Error: {e}"); st.stop()
 
 # Session State Init
-if "logged_in" not in st.session_state: st.session_state.logged_in = False
 if "cart" not in st.session_state: st.session_state.cart = []
 if "page" not in st.session_state: st.session_state.page = "design_select"
-if "selected_design" not in st.session_state: st.session_state.selected_design = None
-if "selected_design_name" not in st.session_state: st.session_state.selected_design_name = None
-if "selected_material_id" not in st.session_state: st.session_state.selected_material_id = None
-if "manual_entry_data" not in st.session_state: st.session_state.manual_entry_data = None
 if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
 
-# Helper to format SKU
 def format_sku(sku):
     sku_str = str(sku)
-    if len(sku_str) > 4:
-        return f"{sku_str[:-4]}<b style='color: black;'>{sku_str[-4:]}</b>"
-    return f"<b style='color: black;'>{sku_str}</b>"
+    return f"{sku_str[:-4]}<b style='color: black;'>{sku_str[-4:]}</b>" if len(sku_str) > 4 else f"<b>{sku_str}</b>"
 
-# Logo Display helper
-def display_logo():
-    try:
-        with open("wakefit logo.png", "rb") as f:
-            logo_base64 = base64.b64encode(f.read()).decode("utf-8")
-        st.markdown(f"""<div style='position: fixed; top: 70px; right: 10px; z-index: 1001; padding: 5px; background-color: rgba(255,255,255,0.8); border-radius: 5px;'><img src='data:image/png;base64,{logo_base64}' alt='Wakefit Logo' width='80'></div>""", unsafe_allow_html=True)
-    except FileNotFoundError:
-        st.markdown("""<div style='position: fixed; top: 70px; right: 10px; z-index: 1001;'><img src='https://www.wakefit.co/favicon.ico' alt='Wakefit Logo' width='40'></div>""", unsafe_allow_html=True)
-
-def display_footer():
-    st.markdown("<br><hr><p style='text-align: center;'>© 2026 Wakefit. All Rights Reserved</p>", unsafe_allow_html=True)
-
-# UI Header
 def display_header():
     total_items = sum(item['qty'] for item in st.session_state.cart)
-    if st.session_state.page not in ["catalog", "survey_page"] and st.session_state.logged_in:
-        if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"):
-            st.session_state.page = "cart"
+    if st.session_state.page == "cart":
+        col1, col2 = st.columns([1, 1])
+        if col1.button("Home", key="top_home_btn"):
+            st.session_state.cart = []
+            st.session_state.page = "design_select"
+            st.session_state.pdf_ready = False
             st.rerun()
-
-# Helper to send WA OTP messages
-def send_whatsapp_otp(mobile, otp_code, username):
-    send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
-    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
-    data = {
-        'method': 'sendMessage',
-        'send_to': mobile,
-        'msg_type': 'HSM',
-        'isHSM': 'true',
-        'v': '1.1',
-        'format': 'json',
-        'auth_scheme': 'plain',
-        'userid': '2000264220',
-        'password': 'IakKOS7Ot',
-        'whatsAppTemplateId': '6ea2ced9-b309-4082-b612-7cae556c7748',
-        'var1': username,
-        'var2': otp_code
-    }
-    try:
-        r = requests.post(send_url, headers=headers, data=data)
-        return r.status_code == 200
-    except:
-        return False
-
-# --- ROUTING ---
-if not st.session_state.logged_in:
-    st.title("🔑 Wakefit Selector Sign In")
-
-    login_mode = st.radio("Choose Login Method:", ["WhatsApp OTP", "Pre-Approved PIN"])
-
-    if login_mode == "WhatsApp OTP":
-        mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
-        username_input = st.text_input("Your Name")
-        if "sent_otp" not in st.session_state: st.session_state.sent_otp = None
-
-        if st.session_state.sent_otp is None:
-            if st.button("Request OTP"):
-                if len(mobile_num) >= 10 and username_input.strip() != "":
-                    generated_otp = str(random.randint(1000, 9999))
-                    st.session_state.sent_otp = generated_otp
-                    st.session_state.current_user = {"name": username_input.strip()}
-                    if send_whatsapp_otp(mobile_num, generated_otp, username_input):
-                        st.success("OTP Code sent successfully via WhatsApp!")
-                    else:
-                        st.error("Failed to send OTP via WhatsApp. Check API connection.")
-                else:
-                    st.error("Please enter a valid mobile number and user name.")
-        else:
-            otp_entry = st.text_input("Enter OTP Code")
-            if st.button("Verify & Login"):
-                if otp_entry == st.session_state.sent_otp:
-                    st.session_state.logged_in = True
-                    st.success("Authenticated Successfully!")
-                    st.rerun()
-                else:
-                    st.error("Incorrect OTP code entered.")
-
+        if col2.button("← Back", key="top_back_btn"): st.session_state.page = "material_listing"; st.rerun()
+    elif st.session_state.page == "catalog":
+        if st.button("← Back to Home"): st.session_state.page = "design_select"; st.rerun()
     else:
-        col_user, col_pin = st.columns(2)
-        p_username = col_user.text_input("Username (Partner Name)", "")
-        p_pin = col_pin.text_input("PIN", type="password")
+        if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"): st.session_state.page = "cart"; st.rerun()
 
-        # Standard static pre-approved PINs mapping
-        PARTNERS = {
-            "rajesh": "1234", "nirmal": "1234", "akash": "5678",
-            "admin": "9999", "sandeep": "1234", "harsh": "1234"
-        }
+display_header()
 
-        if st.button("Verify & Access Selector"):
-            u_clean = p_username.strip().lower()
-            if u_clean in PARTNERS and PARTNERS[u_clean] == p_pin.strip():
-                st.session_state.logged_in = True
-                st.session_state.current_user = {"name": p_username.strip()}
-                st.success("Welcome!")
-                st.rerun()
-            else:
-                st.error("Invalid Credentials.")
-else:
-    display_header()
-
-    if st.session_state.page == "catalog":
-        st.title("Catalog Collection")
-        if st.button("← Back to Home"):
-            st.session_state.page = "design_select"; st.rerun()
-        catalogs = {
-            "PVC Catalog": "https://drive.google.com/file/d/10LUyPDgujBybJlfZNyIzK5VpfKZDs5ij/view?usp=drive_link",
-            "UV Sheet": "https://drive.google.com/file/d/1FxS0O_fqqt1w7Byf7Dn22DASxscPzWCb/view?usp=drive_link",
-            "Charcoal": "https://drive.google.com/file/d/1nkRSJwNA1FIoLCrP9yE9BCVaV1a73Tzj/view?usp=drive_link",
-            "CPC": "https://drive.google.com/file/d/1c0WObYpi0PPjRS_r4wVmpeAhxZyw0X0G/view?usp=drive_link",
-            "3D Panels": "https://drive.google.com/file/d/1B5pRYLtBSZpn6dYe0TdioF2ZZ8R5Pi8B/view?usp=drive_link",
-            "Designs": "https://drive.google.com/file/d/1LNeHU4vL-hTFk00yT3nexyaw5thEwqa8/view?usp=drive_link",
-            "Past Work": "https://drive.google.com/file/d/11Xh3uKRSB5P6sqfWi1nqIEJyJ9ZPXBZJ/view?usp=drive_link"
-        }
-        for lbl, url in catalogs.items():
-            col_lbl, col_btn = st.columns([3, 1])
-            col_lbl.markdown(f"### {lbl}")
-            col_btn.link_button("View", url=url, use_container_width=True, key=f"view_{lbl}")
+if st.session_state.page == "catalog":
+    st.title("Catalog Collection")
+    catalogs = {
+        "PVC Catalog": "https://drive.google.com/file/d/10LUyPDgujBybJlfZNyIzK5VpfKZDs5ij/view?usp=drive_link",
+        "UV Sheet": "https://drive.google.com/file/d/1FxS0O_fqqt1w7Byf7Dn22DASxscPzWCb/view?usp=drive_link",
+        "Charcoal": "https://drive.google.com/file/d/1nkRSJwNA1FIoLCrP9yE9BCVaV1a73Tzj/view?usp=drive_link",
+        "CPC": "https://drive.google.com/file/d/1c0WObYpi0PPjRS_r4wVmpeAhxZyw0X0G/view?usp=drive_link",
+        "3D Panels": "https://drive.google.com/file/d/1B5pRYLtBSZpn6dYe0TdioF2ZZ8R5Pi8B/view?usp=drive_link",
+        "Designs": "https://drive.google.com/file/d/1LNeHU4vL-hTFk00yT3nexyaw5thEwqa8/view?usp=drive_link",
+        "Past Work": "https://drive.google.com/file/d/11Xh3uKRSB5P6sqfWi1nqIEJyJ9ZPXBZJ/view?usp=drive_link"
+    }
+    for label, link_url in catalogs.items():
+        with st.container():
+            col_label, col_down = st.columns([3, 1])
+            col_label.markdown(f"### {label}")
+            col_down.link_button("View", url=link_url, use_container_width=True, key=f"lnk_{label}")
             st.divider()
 
-    elif st.session_state.page == "survey_page":
-        display_logo(); st.title("📋 Roaster Survey Schedule")
-        if st.button("🏠 Back to Selector Home"):
-            st.session_state.page = "design_select"; st.rerun()
-        c_cal, c_ref = st.columns([3, 1])
-        with c_ref:
-            if st.button("🔄 Refresh", use_container_width=True):
-                st.cache_data.clear(); st.toast("Data Refreshed!"); st.rerun()
-        with st.spinner("Loading..."):
-            df_roaster = load_roaster_data()
-        selected_date = c_cal.date_input("📅 Filter Date:", value=date.today())
-        if not df_roaster.empty:
-            filt = df_roaster[df_roaster["date"] == pd.to_datetime(selected_date)]
+elif st.session_state.page == "design_select":
+    st.title("Wakefit Selector")
+    if st.button("View Catalogs", use_container_width=True): st.session_state.page = "catalog"; st.rerun()
+    st.session_state.selection_mode = st.radio("Choose Mode", ["Select a Design", "Select Material", "Manual Entry"], index=1)
+    if st.session_state.selection_mode == "Select a Design":
+        active_designs = df_design[((df_design["published"].astype(str).str.upper() == "YES") & (df_design["active"].astype(str).str.upper() == "YES"))]
+        sel = st.selectbox("Choose a design", ["-- Select --"] + active_designs["design_name"].unique().tolist())
+        if sel != "-- Select --":
+            row = active_designs[active_designs["design_name"] == sel]
+            st.session_state.selected_design = str(row["design_code"].values[0])
+            st.session_state.selected_design_name = sel
+            st.session_state.selected_material_id = None
+            st.session_state.manual_entry_data = None
+            if st.button("Next"): st.session_state.page = "material_listing"; st.rerun()
+    elif st.session_state.selection_mode == "Select Material":
+        q = st.text_input("Search Material")
+        filtered = df_material[df_material.apply(lambda x: q.lower() in str(x.get('material_name','')).lower() or q.lower() in str(x.get('material_crm_code','')).lower(), axis=1)]
+        mat = st.selectbox("Results", ["-- Select --"] + filtered.apply(lambda x: f"{x['material_name']} ({x['material_crm_code']})", axis=1).tolist())
+        if mat != "-- Select --":
+            st.session_state.selected_material_id = mat.split('(')[-1].strip(')')
+            st.session_state.selected_design = None
+            st.session_state.selected_design_name = "Single Selection"
+            st.session_state.manual_entry_data = None
+            if st.button("Next"): st.session_state.page = "material_listing"; st.rerun()
+    elif st.session_state.selection_mode == "Manual Entry":
+        n = st.text_input("Name"); c = st.text_input("Code"); p = st.number_input("Price", 0.0)
+        if st.button("Next") and n and c:
+            st.session_state.manual_entry_data = {"name": n, "code": c, "price": p}
+            st.session_state.selected_design = None; st.session_state.selected_material_id = None
+            st.session_state.selected_design_name = "Manual Entry"
+            st.session_state.page = "material_listing"; st.rerun()
 
-            # Partner Privacy logic
-            current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
-            if current_username and "admin" not in current_username:
-                partner_col = df_roaster.columns[0]
-                filt = filt[filt[partner_col].astype(str).str.strip().str.lower() == current_username]
+elif st.session_state.page == "material_listing":
+    st.markdown(f"### Materials ({st.session_state.get('selected_design_name', 'Selection')})")
+    if st.button("← Back", key="listing_back_top"): st.session_state.page = "design_select"; st.rerun()
+    m_crm_col = "material_crm_code"
 
-            st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
-            if not filt.empty:
-                display_df = pd.DataFrame()
-                # Find Customer Name column
-                col_cust = [c for c in df_roaster.columns if 'customer' in c.lower()]
-                cust_col = col_cust[0] if col_cust else 'customer name'
-                display_df['Customer Name'] = filt[cust_col] if cust_col in filt.columns else ""
+    if st.session_state.get("manual_entry_data"):
+        listing = pd.DataFrame([st.session_state["manual_entry_data"]])
+        m_crm_col = "code"
+    elif st.session_state.get("selected_material_id"):
+        listing = df_material[df_material[m_crm_col].astype(str) == st.session_state.selected_material_id]
+    else:
+        codes = df_mapping[df_mapping["design_code"] == st.session_state.get("selected_design")]["material_crm_code"].unique().tolist()
+        listing = df_material[df_material[m_crm_col].isin(codes)]
 
-                # Find Time column
-                col_time = [c for c in df_roaster.columns if 'time' in c.lower()]
-                time_col = col_time[0] if col_time else 'time'
-                display_df['Time'] = filt[time_col] if time_col in filt.columns else ""
+    for i, row in listing.iterrows():
+        m_name = str(row.get("material_name", row.get("name", "Unknown")))
+        m_price = row.get("price", 0); m_id = row.get(m_crm_col)
+        with st.container():
+            st.markdown(f"<div class='card material-card'><b>{m_name}</b><br>Code: {format_sku(m_id)}<br>Price: ₹{m_price}</div>", unsafe_allow_html=True)
+            is_trim = any(x in m_name.lower() for x in ["u trim", "t trim"])
+            is_bidding = "wall bidding" in m_name.lower()
+            s1, s2 = "", ""
+            if is_trim:
+                c1, c2 = st.columns(2)
+                s1 = c1.selectbox("Color", ["Gold", "Black", "Rose gold"], key=f"c_{i}")
+                s2 = c2.selectbox("Size", ["10mm", "12mm", "15mm"] if "u trim" in m_name.lower() else ["6mm", "12mm"], key=f"s_{i}")
+            elif is_bidding:
+                c1, c2 = st.columns(2)
+                s1 = c1.selectbox("Material", ["WPC", "PVC"], key=f"bm_{i}")
+                s2 = c2.selectbox("Number", [f"{x:02d}" for x in range(1, 16)], key=f"bn_{i}")
 
-                # Find Phone Number column
-                col_phone = [c for c in df_roaster.columns if 'phone' in c.lower() or 'mobile' in c.lower() or 'contact' in c.lower()]
-                phone_col = col_phone[0] if col_phone else 'phone'
-                display_df['Phone Number'] = filt[phone_col] if phone_col in filt.columns else ""
+            cq, ca = st.columns([1, 2])
+            qty = cq.number_input("Qty", 1, 100, 1, key=f"qty_{i}")
+            if ca.button("Add to Cart", key=f"add_{i}"):
+                found = False
+                final_name = f"{m_name} {s1} {s2}".strip()
+                for item in st.session_state.cart:
+                    if item["id"] == m_id and item["name"] == final_name:
+                        item["qty"] += qty; found = True; break
+                if not found:
+                    st.session_state.cart.append({"name": final_name, "qty": qty, "id": m_id, "price": float(m_price)})
+                st.toast("Added!")
+    st.divider()
+    if st.button("View Cart 🛒"): st.session_state.page = "cart"; st.rerun()
 
-                # Find Address column
-                col_addr = [c for c in df_roaster.columns if 'address' in c.lower() or 'location' in c.lower() or 'map' in c.lower()]
-                addr_col = col_addr[0] if col_addr else 'address'
+elif st.session_state.page == "cart":
+    st.title("Your Cart")
+    c_name = st.text_input("Customer Name", key="cn_in"); p_phone = st.text_input("Phone (91...)", key="ph_in")
+    p_name = st.selectbox("Partner", ["Rajesh", "Nirmal", "Akash", "Sandeep"], key="pn_sel"); remarks = st.text_area("Remarks", key="rem_in")
+    if not st.session_state.cart:
+        st.info("Cart is empty.")
+        if st.button("Back"): st.session_state.page = "design_select"; st.rerun()
+    else: 
+        gt = 0
+        for i, item in enumerate(st.session_state.cart):
+            it = item['price']*item['qty']; gt += it
+            with st.container():
+                c1, c2 = st.columns([3, 1])
+                c1.markdown(f"<b>{item['name']}</b><br><small>SKU: {format_sku(item['id'])}</small><br>₹{item['price']} x {item['qty']} = ₹{it:,.2f}", unsafe_allow_html=True)
+                nq = c2.number_input("Qty", 0, 100, item['qty'], key=f"ed_{i}")
+                if nq != item['qty']:
+                    if nq == 0: st.session_state.cart.pop(i)
+                    else: st.session_state.cart[i]['qty'] = nq
+                    st.rerun()
+        st.divider(); dp = st.number_input("Discount %", 0.0, 100.0, 0.0, step=0.1); da = (gt*dp)/100; ft = gt - da + 1000
+        st.markdown(f"### Total (incl. ₹1000 delivery): ₹{ft:,.2f}")
+        files = st.file_uploader("Reference Images", type=["png","jpg","jpeg"], accept_multiple_files=True)
 
-                def make_gmaps_url(addr):
-                    if pd.isna(addr) or str(addr).strip() == "":
-                        return ""
-                    return f"https://www.google.com/maps/search/?api=1&query={requests.utils.quote(str(addr).strip())}"
+        if st.button("Print PDF", use_container_width=True):
+            pdf = FPDF(); pdf.add_page(); pdf.set_font("Arial", "B", 16)
+            try: pdf.image('wakefit logo.png', x=175, y=10, w=25)
+            except: pass
+            pdf.cell(190, 10, "Wakefit Quotation", 0, 1, "C"); pdf.ln(5); pdf.set_font("Arial", "", 12)
+            pdf.cell(190, 10, f"Customer: {c_name}", 0, 1); pdf.cell(190, 10, f"Mobile: {p_phone}", 0, 1); pdf.cell(190, 10, f"Partner: {p_name}", 0, 1)
+            pdf.cell(190, 10, f"Design: {st.session_state.get('selected_design_name')}", 0, 1); pdf.cell(190, 10, f"Date: {date.today()}", 0, 1); pdf.multi_cell(190, 10, f"Remarks: {remarks}"); pdf.ln(5)
+            pdf.set_font("Arial", "B", 12); pdf.cell(100, 10, "Product", 1); pdf.cell(20, 10, "Qty", 1, 0, "C"); pdf.cell(35, 10, "Price", 1, 0, "C"); pdf.cell(35, 10, "Total", 1, 1, "C")
+            pdf.set_font("Arial", "", 10)
+            for item in st.session_state.cart:
+                y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f"{item['name']} ({item['id']})", 1); rh = pdf.get_y() - y_pre
+                pdf.set_xy(110, y_pre); pdf.cell(20, rh, str(item['qty']), 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']}", 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']*item['qty']}", 1, 1, "C")
 
-                if addr_col in filt.columns:
-                    display_df['Location'] = filt[addr_col].apply(make_gmaps_url)
-                else:
-                    display_df['Location'] = ""
+            pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Items Subtotal", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{gt:,.2f}", 1, 1, "C")
+            if dp > 0:
+                pdf.set_font("Arial", "", 10); pdf.cell(155, 10, f"Discount ({dp}%) ", 1, 0, "R"); pdf.cell(35, 10, f"- Rs.{da:,.2f}", 1, 1, "C")
+            pdf.set_font("Arial", "", 10); pdf.cell(155, 10, "Delivery Charges", 1, 0, "R"); pdf.cell(35, 10, "Rs.1,000.00", 1, 1, "C")
+            pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Final Amount", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{ft:,.2f}", 1, 1, "C")
 
-                st.dataframe(
-                    display_df,
-                    column_config={
-                        "Location": st.column_config.LinkColumn(
-                            "Location",
-                            validate="^https://.*",
-                            max_chars=100,
-                            display_text="Click here"
-                        )
-                    },
-                    use_container_width=True,
-                    hide_index=True
-                )
+            pdf.ln(5); pdf.set_font("Arial", "B", 11); pdf.cell(190, 10, "Disclaimer:", 0, 1); pdf.set_font("Arial", "", 10)
+            disclaimer = ["1: It is not an invoice, Invoice will be shared after payment and installation.", "2: The quotes shared are valid for 15 days.", "3: Discount is valid only for 3 days.", "4: Please reach out to us on whatsapp at +91-9071079479 for the installation or any customer query"]
+            for d in disclaimer: pdf.multi_cell(190, 7, d)
+
+            # Embed payment QR code below disclaimer
+            try:
+                pdf.ln(5)
+                pdf.set_font("Arial", "B", 11)
+                pdf.cell(190, 10, "Scan QR to Pay 50% Advance:", 0, 1)
+                pdf.image('Wakefit.jpeg', x=10, w=80)
+            except Exception as e:
+                pass
+
+            if files:
+                pdf.ln(5); pdf.cell(190, 10, "Reference Images:", 0, 1)
+                for idx, f in enumerate(files):
+                    ext = f.name.split('.')[-1].lower()
+                    fname = f"t_{idx}.{ext}"
+                    with open(fname, "wb") as tf: tf.write(f.getbuffer())
+                    pdf.image(fname, x=10, w=100); pdf.ln(5)
+
+            pdf.output("q.pdf"); b64 = base64.b64encode(open("q.pdf","rb").read()).decode('latin-1')
+            href = f'<a href="data:application/octet-stream;base64,{b64}" download="Quotation.pdf"><button style="width:100%">Download PDF</button></a>'
+            st.markdown(href, unsafe_allow_html=True)
+            st.session_state.pdf_ready = True
+            st.session_state.final_amt_str = f"{ft:,.2f}"
+            st.session_state.pdf_customer = c_name
+
+        if st.session_state.get("pdf_ready") and st.button("Share on WhatsApp", use_container_width=True):
+            if not p_phone: st.error("Enter phone number.")
             else:
-                st.info("No surveys for this date.")
-        display_footer()
+                with st.spinner("Sending to WhatsApp..."):
+                    try:
+                        up_url = "https://media.smsgupshup.com/GatewayAPI/rest"
+                        payload = {'method': 'UploadMedia', 'media_type': 'document', 'v': '1.1', 'format': 'json', 'auth_scheme': 'plain', 'userid': '2000264220', 'password': 'IakKOS7Ot'}
+                        files_api = [('media_file', ('quotation.pdf', open('q.pdf', 'rb'), 'application/pdf'))]
+                        r1 = requests.post(up_url, data=payload, files=files_api).json()
+                        if r1.get("response", {}).get("status") == "success":
+                            mid = r1["response"]["id"]
+                            send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
+                            headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+                            data = {'method': 'SENDMEDIAMESSAGE', 'send_to': p_phone, 'msg_type': 'DOCUMENT', 'isHSM': 'true', 'v': '1.1', 'format': 'json', 'auth_scheme': 'plain', 'userid': '2000264220', 'password': 'IakKOS7Ot', 'media_id': mid, 'filename': 'Wakefit Wall Makeover Quotation.pdf', 'whatsAppTemplateId': '2216484149134300', 'var1': st.session_state.pdf_customer, 'var2': st.session_state.final_amt_str}
+                            r2 = requests.post(send_url, headers=headers, data=data)
+                            if r2.status_code == 200: st.success("Quotation shared successfully!")
+                            else: st.error("API send error.")
+                        else: st.error("Upload failed.")
+                    except Exception as e: st.error(f"Integration error: {e}")
 
-    elif st.session_state.page == "design_select":
-        display_logo(); st.title("Wakefit Selector")
-        st.markdown(f"Welcome **{st.session_state.current_user['name']}**!")
-        col_h1, col_h2 = st.columns(2)
-        if col_h1.button("📂 View Catalogs Collection", use_container_width=True):
-            st.session_state.page = "catalog"; st.rerun()
-        if col_h2.button("📋 Open Roaster Survey Schedule", use_container_width=True):
-            st.session_state.page = "survey_page"; st.rerun()
-
-        st.session_state.selection_mode = st.radio("Choose Mode", ["Select a Design", "Select Material", "Manual Entry"], index=1)
-        if st.session_state.selection_mode == "Select a Design":
-            mask = (df_design["published"].astype(str).str.upper() == "YES") & (df_design["active"].astype(str).str.upper() == "YES")
-            active_designs = df_design[mask]
-            sel = st.selectbox("Choose a design", ["-- Select --"] + active_designs["design_name"].unique().tolist())
-            if sel != "-- Select --":
-                row = active_designs[active_designs["design_name"] == sel]
-                st.session_state.selected_design = str(row["design_code"].values[0])
-                st.session_state.selected_design_name = sel
-                st.session_state.selected_material_id = None
-                st.session_state.manual_entry_data = None
-                if st.button("Next"):
-                    st.session_state.page = "material_listing"; st.rerun()
-        elif st.session_state.selection_mode == "Select Material":
-            m_crm = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
-            search = st.text_input("Search Material", "")
-            if search.strip():
-                filt = df_material[df_material.apply(lambda x: search.lower() in str(x.get('material_name', '')).lower() or search.lower() in str(x.get(m_crm, '')).lower(), axis=1)]
-            else:
-                filt = df_material
-            mat_disp = filt.apply(lambda x: f" {x.get('material_name', 'Unknown')} ({x.get(m_crm)})", axis=1).tolist()
-            selected_mat_str = st.selectbox("Select from results", ["-- Select --"] + mat_disp)
-            if selected_mat_str != "-- Select --":
-                st.session_state.selected_material_id = selected_mat_str.split("(")[-1].strip(")")
-                st.session_state.selected_design = None
-                st.session_state.selected_design_name = "Single Material Selection"
-                st.session_state.manual_entry_data = None
-                if st.button("Next"):
-                    st.session_state.page = "material_listing"; st.rerun()
-        elif st.session_state.selection_mode == "Manual Entry":
-            n = st.text_input("Product Name")
-            c = st.text_input("Product Code")
-            p = st.number_input("Product Price", min_value=0.0, step=1.0)
-            if st.button("Next"):
-                if n and c:
-                    st.session_state.manual_entry_data = {"name": n, "code": c, "price": p}
-                    st.session_state.selected_material_id = None
-                    st.session_state.selected_design = None
-                    st.session_state.selected_design_name = "Manual Entry Selection"
-                    st.session_state.page = "material_listing"; st.rerun()
-                else:
-                    st.error("Please enter both Product Name and Code.")
-        display_footer()
-
-    elif st.session_state.page == "material_listing":
-        display_logo()
-        design_suffix = f" ({st.session_state.selected_design_name})" if st.session_state.selected_design_name else ""
-        st.markdown(f"### Materials{design_suffix}", unsafe_allow_html=True)
-        if st.button("← Back", key="listing_back_top"): st.session_state.page = "design_select"; st.rerun()
-        m_crm_col = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
-
-        if st.session_state.manual_entry_data:
-            listing = pd.DataFrame([st.session_state.manual_entry_data])
-            m_crm_col = "code"
-            m_name_col = "name"
-            m_price_col = "price"
-        elif st.session_state.selected_material_id:
-            listing = df_material[df_material[m_crm_col].astype(str) == st.session_state.selected_material_id]
-            m_name_col, m_price_col = "material_name", "price"
-        else:
-            target_design = st.session_state.selected_design
-            m_code_col = "material_code" if "material_code" in df_mapping.columns else "material_crm_code"
-            mapped_codes = df_mapping[df_mapping["design_code"] == target_design][m_code_col].unique().tolist()
-            listing = df_material[df_material[m_crm_col].isin(mapped_codes)]
-            m_name_col, m_price_col = "material_name", "price"
-
-        if listing.empty:
-            st.warning("No materials found.")
-        else:
-            for i, row in listing.iterrows():
-                m_name = str(row.get(m_name_col, "Unknown"))
-                price = row.get(m_price_col, 0); m_id = row.get(m_crm_col)
-                formatted_id = format_sku(m_id)
-                with st.container():
-                    st.markdown(f"<div class='card material-card'><b>{m_name}</b><br>Code: {formatted_id}<br>Price: ₹{price}</div>", unsafe_allow_html=True)
-                    is_u_trim = "wall u trim" in m_name.lower()
-                    is_t_trim = "wall t trim" in m_name.lower()
-                    is_bidding = "wall bidding" in m_name.lower()
-                    sel_attr1, sel_attr2 = "", ""
-                    if is_u_trim or is_t_trim:
-                        col_attr1, col_attr2 = st.columns(2)
-                        sel_attr1 = col_attr1.selectbox(f"Color", ["Gold", "Black", "Rose gold"], key=f"trim_color_{i}")
-                        if is_u_trim:
-                            sel_attr2 = col_attr2.selectbox(f"Size", ["10mm", "12mm", "15mm", "20mm"], key=f"trim_size_{i}")
-                        else:
-                            sel_attr2 = col_attr2.selectbox(f"Size", ["T6", "T8", "T12"], key=f"trim_size_{i}")
-                    elif is_bidding:
-                        col_attr1 = st.columns(1)[0]
-                        sel_attr1 = col_attr1.selectbox(f"Color", ["Gold", "Rose Gold", "Silver", "Champagne", "Black charcoal"], key=f"bid_color_{i}")
-
-                    col_qty, col_add = st.columns([1, 1])
-                    qty = col_qty.number_input("Qty", min_value=1, value=1, step=1, key=f"qty_{i}")
-                    if col_add.button("🛒 Add to Cart", key=f"add_{i}", use_container_width=True):
-                        st.session_state.cart.append({
-                            "id": m_id, "name": m_name, "price": float(price), "qty": int(qty),
-                            "attr1": sel_attr1, "attr2": sel_attr2
-                        })
-                        st.toast(f"Added {m_name} to Cart!")
-                        st.rerun()
-                st.markdown("<hr style='margin: 10px 0;'>", unsafe_allow_html=True)
-        display_footer()
-
-    elif st.session_state.page == "cart":
-        st.title("🛒 Your Selected Materials")
-        if st.button("← Back to List"): st.session_state.page = "material_listing"; st.rerun()
-
-        if not st.session_state.cart:
-            st.info("Your cart is empty.")
-        else:
-            total_sum = 0.0
-            for idx, item in enumerate(st.session_state.cart):
-                with st.container():
-                    col_det, col_del = st.columns([3, 1])
-                    subtotal = item['price'] * item['qty']
-                    total_sum += subtotal
-                    opt_attrs = ""
-                    if item.get("attr1") or item.get("attr2"):
-                        opt_attrs = f"<br><span style='font-size:12px; color:gray;'>Attrs: {item.get('attr1', '')} {item.get('attr2', '')}</span>"
-                    col_det.markdown(f"**{item['name']}** (Code: {item['id']}){opt_attrs}<br>₹{item['price']} x {item['qty']} = **₹{subtotal:.2f}**", unsafe_allow_html=True)
-                    if col_del.button("❌", key=f"del_{idx}"):
-                        st.session_state.cart.pop(idx)
-                        st.rerun()
-                st.markdown("<hr>", unsafe_allow_html=True)
-
-            st.markdown(f"### Total Summary: **₹{total_sum:.2f}**")
-
-            # PDF Generation Metadata
-            st.markdown("### Customer & Proposal Details")
-            c_name = st.text_input("Customer Name", "Valued Customer")
-            c_phone = st.text_input("Customer Contact Number", "")
-            c_address = st.text_input("Site Address", "")
-            lead_id = st.text_input("Lead ID / Reference ID", "")
-            remarks = st.text_area("Remarks / Notes", "")
-
-            # PDF Generator Function
-            def generate_estimate_pdf(cart, c_name, c_phone, c_address, lead_id, remarks, partner_name):
-                pdf = FPDF()
-                pdf.add_page()
-                pdf.set_font("Helvetica", 'B', 16)
-                pdf.cell(0, 10, "WAKEFIT PROPOSAL / SELECTION ESTIMATE", ln=True, align='C')
-                pdf.ln(10)
-                pdf.set_font("Helvetica", '', 10)
-                pdf.cell(100, 6, f"Customer Name: {c_name}", ln=False)
-                pdf.cell(0, 6, f"Date: {date.today().strftime('%d-%m-%Y')}", ln=True)
-                pdf.cell(100, 6, f"Contact: {c_phone}", ln=False)
-                pdf.cell(0, 6, f"Partner Name: {partner_name}", ln=True)
-                if lead_id: pdf.cell(0, 6, f"Lead ID: {lead_id}", ln=True)
-                if c_address: pdf.cell(0, 6, f"Site Address: {c_address}", ln=True)
-                pdf.ln(10)
-
-                # Materials Table Headers
-                pdf.set_font("Helvetica", 'B', 10)
-                pdf.cell(100, 8, "Material Name", border=1)
-                pdf.cell(20, 8, "Price", border=1, align='C')
-                pdf.cell(20, 8, "Qty", border=1, align='C')
-                pdf.cell(40, 8, "Subtotal", border=1, align='R')
-                pdf.ln()
-
-                pdf.set_font("Helvetica", '', 9)
-                grand_total = 0.0
-                for item in cart:
-                    disp_name = item['name']
-                    if item.get("attr1") or item.get("attr2"):
-                        disp_name += f" ({item.get('attr1', '')} {item.get('attr2', '')})"
-                    curr_sub = item['price'] * item['qty']
-                    grand_total += curr_sub
-                    x_start = pdf.get_x(); y_start = pdf.get_y()
-                    pdf.multi_cell(100, 6, f"{disp_name}\nCode: {item['id']}", border=1)
-                    y_end = pdf.get_y()
-                    row_height = y_end - y_start
-                    pdf.set_xy(x_start + 100, y_start)
-                    pdf.cell(20, row_height, f"Rs.{item['price']:.2f}", border=1, align='C')
-                    pdf.cell(20, row_height, str(item['qty']), border=1, align='C')
-                    pdf.cell(40, row_height, f"Rs.{curr_sub:.2f}", border=1, align='R')
-                    pdf.ln()
-
-                # Grand Total Row
-                pdf.set_font("Helvetica", 'B', 10)
-                pdf.cell(140, 8, "Grand Total", border=1, align='L')
-                pdf.cell(40, 8, f"Rs.{grand_total:.2f}", border=1, align='R')
-                pdf.ln(12)
-
-                if remarks.strip():
-                    pdf.set_font("Helvetica", 'I', 9)
-                    pdf.cell(0, 5, "Remarks / Dynamic Notes:", ln=True)
-                    pdf.multi_cell(0, 5, remarks, border=0)
-
-                pdf.set_font("Helvetica", '', 8)
-                pdf.ln(15)
-                pdf.cell(0, 4, "* This is an indicative selection summary and estimation only.", ln=True, align='C')
-                pdf.cell(0, 4, "* Final invoice details may vary based on exact measurements.", ln=True, align='C')
-                return pdf.output(dest='S')
-
-            partner_lbl = st.session_state.current_user['name'] if 'current_user' in st.session_state else "Agent"
-            pdf_bytes = generate_estimate_pdf(st.session_state.cart, c_name, c_phone, c_address, lead_id, remarks, partner_lbl)
-            st.download_button(
-                label="📥 Download Selection PDF Estimate",
-                data=pdf_bytes,
-                file_name=f"wakefit_selection_estimate_{date.today().strftime('%Y%m%d')}.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
-        display_footer()
+        if st.button("← Back to Materials"): st.session_state.page = "material_listing"; st.rerun()
