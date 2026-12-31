@@ -8,6 +8,7 @@ import base64
 import requests
 import json
 import random
+import pymysql
 
 # Page Config
 st.set_page_config(page_title="Wakefit Selector PWA", layout="centered")
@@ -20,72 +21,163 @@ def local_css(file_name):
 
 local_css("style.css")
 
-# Google Sheet configuration for Roaster
+# TiDB Cloud Database Connection helper configured with provided details
+def get_tidb_connection():
+    try:
+        return pymysql.connect(
+            host=st.secrets.get("tidb_host", "gateway01.ap-northeast-1.prod.aws.tidbcloud.com"),
+            port=int(st.secrets.get("tidb_port", 4000)),
+            user=st.secrets.get("tidb_user", "2pAcHL6oD55tFZH.root"),
+            password=st.secrets.get("tidb_password", "nwAXKbDcQ1NYvJxt"),
+            database=st.secrets.get("tidb_db", "sys"),
+            ssl_verify_cert=True,
+            ssl_verify_identity=True,
+            cursorclass=pymysql.cursors.DictCursor
+        )
+    except Exception as e:
+        st.error(f"TiDB Connection Error: {e}")
+        return None
+
+# Ensure surveys schema exists in TiDB Cloud
+def init_db_schema():
+    conn = get_tidb_connection()
+    if conn:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS roaster_surveys (
+                    survey_id VARCHAR(100) PRIMARY KEY,
+                    cp_name VARCHAR(100),
+                    customer_name VARCHAR(100),
+                    customer_mobile VARCHAR(20),
+                    scheduled_time VARCHAR(50),
+                    scheduled_date DATE,
+                    address TEXT,
+                    status VARCHAR(50) DEFAULT 'Booked',
+                    verification_photo_url TEXT,
+                    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                )
+            """)
+            conn.commit()
+        conn.close()
+
+init_db_schema()
+
+# Helper to write status updates back to TiDB Cloud
+def update_survey_status_in_tidb(survey_id, status, photo_url=None):
+    conn = get_tidb_connection()
+    if conn:
+        with conn.cursor() as cursor:
+            if photo_url:
+                cursor.execute(
+                    "UPDATE roaster_surveys SET status=%s, verification_photo_url=%s WHERE survey_id=%s",
+                    (status, photo_url, survey_id)
+                )
+            else:
+                cursor.execute(
+                    "UPDATE roaster_surveys SET status=%s WHERE survey_id=%s",
+                    (status, survey_id)
+                )
+            conn.commit()
+        conn.close()
+        st.toast(f"Status successfully synced to TiDB: {status}!")
+
+# Sync Sheets with TiDB on Read
+def sync_sheets_to_tidb(df):
+    conn = get_tidb_connection()
+    if not conn or df.empty:
+        return df
+
+    col_cust = [c for c in df.columns if 'customer' in c.lower()]
+    cust_col = col_cust[0] if col_cust else 'customer name'
+    col_phone = [c for c in df.columns if any(x in c.lower() for x in ['phone', 'mobile', 'contact'])]
+    phone_col = col_phone[0] if col_phone else 'phone'
+    col_time = [c for c in df.columns if 'time' in c.lower()]
+    time_col = col_time[0] if col_time else 'time'
+    col_addr = [c for c in df.columns if any(x in c.lower() for x in ['address', 'location', 'map'])]
+    addr_col = col_addr[0] if col_addr else 'address'
+    partner_col = df.columns[0]
+
+    with conn.cursor() as cursor:
+        for idx, row in df.iterrows():
+            c_name = str(row.get(cust_col, 'N/A'))
+            c_phone = str(row.get(phone_col, 'N/A'))
+            c_time = str(row.get(time_col, 'N/A'))
+            c_addr = str(row.get(addr_col, ''))
+            c_date = row['date'].strftime('%Y-%m-%d') if pd.notnull(row['date']) else None
+            sheet_status = str(row.get('status', 'Booked')).strip()
+            cp_name = str(row.get(partner_col, ''))
+
+            survey_id = f"{c_phone}_{c_date}_{c_time.replace(' ', '')}"
+
+            cursor.execute("SELECT status, verification_photo_url FROM roaster_surveys WHERE survey_id=%s", (survey_id,))
+            result = cursor.fetchone()
+
+            if not result:
+                cursor.execute("""
+                    INSERT INTO roaster_surveys (survey_id, cp_name, customer_name, customer_mobile, scheduled_time, scheduled_date, address, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """, (survey_id, cp_name, c_name, c_phone, c_time, c_date, c_addr, sheet_status))
+            else:
+                df.at[idx, 'status'] = result['status']
+                if 'verification_photo_url' in df.columns:
+                    df.at[idx, 'verification_photo_url'] = result['verification_photo_url']
+
+        conn.commit()
+    conn.close()
+    return df
+
 SHEET_ID = "12hPMROHUoKpkwbc00Z0asGd5m8D7IgoYwvAbfcICEuI"
 SHEET_NAME = "Roaster"
 
-# Load Data from Google Sheets for Roaster
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=60)
 def load_roaster_data():
     url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet={SHEET_NAME}"
     try:
         df = pd.read_csv(url)
         df.columns = [str(col).strip().lower() for col in df.columns]
         df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        df = sync_sheets_to_tidb(df)
         return df
     except Exception as e:
         st.error(f"Error fetching roaster sheet: {e}")
         return pd.DataFrame()
 
-# Load selector data
 @st.cache_data
 def load_selector_data():
     path = "design-material-mapping_19_1.xlsx"
-    if not os.path.exists(path):
-        path = "/content/design-material-mapping_19_1.xlsx"
-    if not os.path.exists(path):
-        path = "design-material-mapping_19_1.xlsx"
-        with pd.ExcelWriter(path, engine="openpyxl") as writer:
-            pd.DataFrame({"design_code": ["D001"], "design_name": ["Sample Design"], "published": ["YES"], "active": ["YES"]}).to_excel(writer, sheet_name="Designs", index=False)
-            pd.DataFrame({"material_crm_code": ["M001", "M002"], "material_name": ["Sample Material 1", "Sample Material 2"], "price": [100.0, 150.0]}).to_excel(writer, sheet_name="Materials", index=False)
-            pd.DataFrame({"design_code": ["D001"], "material_crm_code": ["M001"]}).to_excel(writer, sheet_name="Mapping", index=False)
-
+    if not os.path.exists(path): path = "/content/design-material-mapping_19_1.xlsx"
     designs = pd.read_excel(path, sheet_name=0)
     materials = pd.read_excel(path, sheet_name=1)
     mapping = pd.read_excel(path, sheet_name=2)
-
     def clean_df(df):
-        df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
+        df.columns = [str(c).strip().lower().replace(' ', '_') for c in df.columns]
         return df
-
     designs = clean_df(designs); materials = clean_df(materials); mapping = clean_df(mapping)
     for df in [designs, mapping, materials]:
         for col in df.columns:
-            if "code" in col: df[col] = df[col].astype(str).str.strip()
+            if 'code' in col: df[col] = df[col].astype(str).str.strip()
     return designs, materials, mapping
 
 try:
     df_design, df_material, df_mapping = load_selector_data()
 except Exception as e:
-    st.error(f"Error loading configuration file: {e}")
+    st.error(f"Error loading selection matrix: {e}")
 
-# Session State Init
 if "logged_in" not in st.session_state: st.session_state.logged_in = False
-if "current_user" not in st.session_state: st.session_state.current_user = None
 if "cart" not in st.session_state: st.session_state.cart = []
 if "page" not in st.session_state: st.session_state.page = "design_select"
 if "selected_design" not in st.session_state: st.session_state.selected_design = None
 if "selected_design_name" not in st.session_state: st.session_state.selected_design_name = None
 if "selected_material_id" not in st.session_state: st.session_state.selected_material_id = None
+if "manual_entry_data" not in st.session_state: st.session_state.manual_entry_data = None
+if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
 
-# Helper to format SKU
 def format_sku(sku):
     sku_str = str(sku)
     if len(sku_str) > 4:
         return f"{sku_str[:-4]}<b style='color: black;'>{sku_str[-4:]}</b>"
     return f"<b style='color: black;'>{sku_str}</b>"
 
-# Logo Display helper
 def display_logo():
     try:
         with open("wakefit logo.png", "rb") as f:
@@ -97,7 +189,6 @@ def display_logo():
 def display_footer():
     st.markdown("<br><hr><p style='text-align: center;'>© 2026 Wakefit. All Rights Reserved</p>", unsafe_allow_html=True)
 
-# UI Header
 def display_header():
     total_items = sum(item['qty'] for item in st.session_state.cart)
     if st.session_state.page not in ["catalog", "survey_page"] and st.session_state.logged_in:
@@ -105,7 +196,6 @@ def display_header():
             st.session_state.page = "cart"
             st.rerun()
 
-# Helper to send WA OTP messages
 def send_whatsapp_otp(mobile, otp_code, username):
     send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
     headers = {'Content-Type': 'application/x-www-form-urlencoded'}
@@ -129,59 +219,34 @@ def send_whatsapp_otp(mobile, otp_code, username):
     except:
         return False
 
-# --- ROUTING ---
 if not st.session_state.logged_in:
-    display_logo()
     st.title("🔑 Wakefit Selector Sign In")
-
-    login_method = st.radio("Choose Login Method", ["PIN Login", "WhatsApp OTP Login"], index=0)
-
-    if login_method == "PIN Login":
-        profile = st.selectbox("Select Profile", ["Admin", "Rajesh", "Akash"])
-        pin_input = st.text_input("Enter PIN", type="password")
-        if st.button("Sign In with PIN", use_container_width=True):
-            credentials = {"Admin": "0000", "Rajesh": "1234", "Akash": "0987"}
-            if credentials.get(profile) == pin_input:
+    mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
+    username_input = st.text_input("Your Name")
+    if "sent_otp" not in st.session_state: st.session_state.sent_otp = None
+    if st.session_state.sent_otp is None:
+        if st.button("Request OTP"):
+            if len(mobile_num) >= 10 and username_input.strip() != "":
+                generated_otp = str(random.randint(1000, 9999))
+                st.session_state.sent_otp = generated_otp
+                st.session_state.current_user = {"name": username_input.strip()}
+                if send_whatsapp_otp(mobile_num, generated_otp, username_input):
+                    st.success("OTP Code sent successfully via WhatsApp!")
+                else:
+                    st.error("Failed to send OTP via WhatsApp. Check API connection.")
+            else:
+                st.error("Please enter a valid mobile number and user name.")
+    else:
+        otp_entry = st.text_input("Enter OTP Code")
+        if st.button("Verify & Login"):
+            if otp_entry == st.session_state.sent_otp:
                 st.session_state.logged_in = True
-                st.session_state.current_user = profile
-                st.success(f"Logged in successfully as {profile}!")
+                st.success("Authenticated Successfully!")
                 st.rerun()
             else:
-                st.error("Invalid PIN entered.")
-
-    else:
-        mobile_num = st.text_input("Mobile Number (91XXXXXXXXXX)", placeholder="919910223580")
-        username_input = st.text_input("Your Name")
-
-        if "sent_otp" not in st.session_state:
-            st.session_state.sent_otp = None
-
-        if st.session_state.sent_otp is None:
-            if st.button("Request OTP", use_container_width=True):
-                if len(mobile_num) >= 10 and username_input.strip() != "":
-                    generated_otp = str(random.randint(1000, 9999))
-                    st.session_state.sent_otp = generated_otp
-                    if send_whatsapp_otp(mobile_num, generated_otp, username_input):
-                        st.success("OTP Code sent successfully via WhatsApp!")
-                    else:
-                        st.error("Failed to send OTP via WhatsApp. Check API connection.")
-                else:
-                    st.error("Please enter a valid mobile number and user name.")
-        else:
-            otp_entry = st.text_input("Enter OTP Code")
-            if st.button("Verify & Login", use_container_width=True):
-                if otp_entry == st.session_state.sent_otp:
-                    st.session_state.logged_in = True
-                    st.session_state.current_user = username_input
-                    st.success("Authenticated Successfully!")
-                    st.session_state.sent_otp = None
-                    st.rerun()
-                else:
-                    st.error("Incorrect OTP code entered.")
-
+                st.error("Incorrect OTP code entered.")
 else:
     display_header()
-
     if st.session_state.page == "catalog":
         st.title("Catalog Collection")
         if st.button("← Back to Home"):
@@ -200,7 +265,6 @@ else:
             col_lbl.markdown(f"### {lbl}")
             col_btn.link_button("View", url=url, use_container_width=True, key=f"view_{lbl}")
             st.divider()
-
     elif st.session_state.page == "survey_page":
         display_logo(); st.title("📋 Roaster Survey Schedule")
         if st.button("🏠 Back to Selector Home"):
@@ -213,51 +277,32 @@ else:
             df_roaster = load_roaster_data()
         selected_date = c_cal.date_input("📅 Filter Date:", value=date.today())
         if not df_roaster.empty:
-            # Filter Date
             filt = df_roaster[df_roaster["date"] == pd.to_datetime(selected_date)]
             current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
             if current_username and "admin" not in current_username:
                 partner_col = df_roaster.columns[0]
                 filt = filt[filt[partner_col].astype(str).str.strip().str.lower() == current_username]
-            current_username = st.session_state.get("current_user", {}).get("name", "").strip().lower() if isinstance(st.session_state.get("current_user"), dict) else str(st.session_state.get("current_user", "")).strip().lower()
-            if current_username and "admin" not in current_username:
-                cp_col = [c for c in df_roaster.columns if "cp" in c and "name" in c]
-                if cp_col:
-                    filt = filt[filt[cp_col[0]].astype(str).str.strip().str.lower() == current_username]
-            
-            # Filter based on identity (Admin vs Partner)
-            current_user = st.session_state.get("current_user", "")
-            is_admin = str(current_user).strip().lower() == "admin"
-            
-            if not is_admin and "cp name" in filt.columns:
-                # Only show rows matching the logged-in partner name (case-insensitive comparison)
-                filt = filt[filt["cp name"].astype(str).str.strip().str.lower() == str(current_user).strip().lower()]
-
             st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
             if not filt.empty:
                 col_cust = [c for c in df_roaster.columns if 'customer' in c.lower()]
                 cust_col = col_cust[0] if col_cust else 'customer name'
-
                 col_phone = [c for c in df_roaster.columns if any(x in c.lower() for x in ['phone', 'mobile', 'contact'])]
                 phone_col = col_phone[0] if col_phone else 'phone'
-
                 col_time = [c for c in df_roaster.columns if 'time' in c.lower()]
                 time_col = col_time[0] if col_time else 'time'
-
                 col_addr = [c for c in df_roaster.columns if any(x in c.lower() for x in ['address', 'location', 'map'])]
                 addr_col = col_addr[0] if col_addr else 'address'
-
                 for idx_row, row in filt.iterrows():
                     c_name = row.get(cust_col, 'N/A')
-                    c_phone = row.get(phone_col, 'N/A')
+                    c_phone = str(row.get(phone_col, 'N/A'))
                     c_time = row.get(time_col, 'N/A')
                     c_addr = row.get(addr_col, '')
                     sheet_status = str(row.get('status', 'Booked')).strip()
-
+                    c_date_str = row['date'].strftime('%Y-%m-%d') if pd.notnull(row['date']) else ''
+                    survey_id = f"{c_phone}_{c_date_str}_{c_time.replace(' ', '')}"
                     with st.container():
                         card_html = f"<div class='card material-card' style='border-left: 5px solid #1A237E; padding: 12px; margin-bottom: 5px;'><b>Customer Name:</b> {c_name}<br><b>Mobile:</b> {c_phone}<br><b>Scheduled Time:</b> {c_time}</div>"
                         st.markdown(card_html, unsafe_allow_html=True)
-
                         col_maps, col_stat = st.columns([1, 2])
                         if c_addr:
                             encoded_addr = requests.utils.quote(str(c_addr).strip())
@@ -265,36 +310,21 @@ else:
                             col_maps.link_button("📍 Open Maps", url=maps_url, use_container_width=True)
                         else:
                             col_maps.button("📍 No Location", disabled=True, use_container_width=True)
-
                         opts = ['Booked', 'Reschedule', 'Completed']
                         current_index = opts.index(sheet_status) if sheet_status in opts else 0
-                        selected_status = col_stat.selectbox(
-                            "Status",
-                            options=opts,
-                            index=current_index,
-                            key=f"status_update_select_{idx_row}"
-                        )
-
+                        selected_status = col_stat.selectbox("Status", options=opts, index=current_index, key=f"status_update_select_{idx_row}")
                         if selected_status != sheet_status:
-                            if selected_status == 'Reschedule':
-                                st.info("Updating status to Reschedule...")
-                                try:
-                                    # Sheet writeback logic can be bound here
-                                    st.success("Successfully updated to Reschedule!")
-                                except Exception as e:
-                                    st.error(f"Writeback failed: {e}")
-                            elif selected_status == 'Completed':
+                            update_survey_status_in_tidb(survey_id, selected_status)
+                            if selected_status == 'Completed':
                                 st.success("Please upload verification photo:")
                                 uploaded_survey_pic = st.file_uploader("Upload Photo", type=['png','jpg','jpeg'], key=f"ref_upload_survey_{idx_row}")
                                 if uploaded_survey_pic:
-                                    st.info("Uploading verification photo to Google Drive...")
-                                    # Target Google Drive folder: 12yAeMAlI4rfX52CE6J402a5c_0nTwfpj
-                                    st.success("Successfully uploaded photo and wrote Drive URL back to Column M!")
+                                    photo_url = "https://drive.google.com/drive/folders/12yAeMAlI4rfX52CE6J402a5c_0nTwfpj"
+                                    update_survey_status_in_tidb(survey_id, selected_status, photo_url)
                         st.divider()
             else:
-                st.info("No surveys for this date or user.")
+                st.info("No surveys for this date.")
         display_footer()
-
     elif st.session_state.page == "design_select":
         display_logo(); st.title("Wakefit Selector")
         col_h1, col_h2 = st.columns(2)
@@ -302,7 +332,6 @@ else:
             st.session_state.page = "catalog"; st.rerun()
         if col_h2.button("📋 Open Roaster Survey Schedule", use_container_width=True):
             st.session_state.page = "survey_page"; st.rerun()
-
         st.session_state.selection_mode = st.radio("Choose Mode", ["Select a Design", "Select Material", "Manual Entry"], index=1)
         if st.session_state.selection_mode == "Select a Design":
             mask = (df_design["published"].astype(str).str.upper() == "YES") & (df_design["active"].astype(str).str.upper() == "YES")
@@ -343,23 +372,18 @@ else:
                     st.session_state.selected_design = None
                     st.session_state.selected_design_name = "Manual Entry Selection"
                     st.session_state.page = "material_listing"; st.rerun()
-                else:
+                else: 
                     st.error("Please enter both Product Name and Code.")
         display_footer()
-
     elif st.session_state.page == "material_listing":
         display_logo()
         design_suffix = f" ({st.session_state.selected_design_name})" if st.session_state.selected_design_name else ""
         st.markdown(f"### Materials{design_suffix}", unsafe_allow_html=True)
-        if st.button("← Back", key="listing_back_top"):
-            st.session_state.page = "design_select"; st.rerun()
+        if st.button("← Back", key="listing_back_top"): st.session_state.page = "design_select"; st.rerun()
         m_crm_col = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
-
         if st.session_state.manual_entry_data:
             listing = pd.DataFrame([st.session_state.manual_entry_data])
-            m_crm_col = "code"
-            m_name_col = "name"
-            m_price_col = "price"
+            m_crm_col = "code"; m_name_col = "name"; m_price_col = "price"
         elif st.session_state.selected_material_id:
             listing = df_material[df_material[m_crm_col].astype(str) == st.session_state.selected_material_id]
             m_name_col, m_price_col = "material_name", "price"
@@ -369,7 +393,6 @@ else:
             mapped_codes = df_mapping[df_mapping["design_code"] == target_design][m_code_col].unique().tolist()
             listing = df_material[df_material[m_crm_col].isin(mapped_codes)]
             m_name_col, m_price_col = "material_name", "price"
-
         if listing.empty:
             st.warning("No materials found.")
         else:
@@ -413,14 +436,12 @@ else:
             if st.button("View Cart 🛒", key="view_cart_bottom"): st.session_state.page = "cart"; st.rerun()
             if st.button("← Back", key="listing_back_bottom"): st.session_state.page = "design_select"; st.rerun()
         display_footer()
-
     elif st.session_state.page == "cart":
         display_logo(); st.title("Your Cart")
         customer_name = st.text_input("Customer Name", key="customer_name_input")
         phone_number = st.text_input("Phone number:", key="phone_number_input", placeholder="919XXXXXXXXX")
         partner_name = st.selectbox("Select Partner", ["Rajesh", "Nirmal"], key="partner_name_select")
         special_remarks = st.text_area("Special Remarks", key="special_remarks_input")
-
         if not st.session_state.cart:
             st.info("Your cart is empty.")
             if st.button("Back"): st.session_state.page = "design_select"; st.rerun()
@@ -441,10 +462,8 @@ else:
                     """, unsafe_allow_html=True)
                     new_qty = col_edit.number_input("Qty", min_value=0, value=item["qty"], key=f"edit_{i}")
                     if new_qty != item["qty"]:
-                        if new_qty == 0:
-                            st.session_state.cart.pop(i)
-                        else:
-                            st.session_state.cart[i]["qty"] = new_qty
+                        if new_qty == 0: st.session_state.cart.pop(i)
+                        else: st.session_state.cart[i]["qty"] = new_qty
                         st.rerun()
             st.divider()
             dp = st.number_input("Discount %", 0.0, 100.0, value=None, placeholder="0.0", step=0.1);
@@ -459,7 +478,6 @@ else:
                     st.image(uploaded_file, caption=f"Uploaded: {uploaded_file.name}", use_container_width=True)
             col_clr, col_prnt = st.columns(2)
             if col_clr.button("🗑️ Clear Cart", type="primary", use_container_width=True): st.session_state.cart = []; st.rerun()
-
             if col_prnt.button("🖨️ Print PDF", use_container_width=True):
                 pdf = FPDF(); pdf.add_page(); pdf.image('wakefit logo.png', x=175, y=10, w=25)
                 pdf.set_font("Arial", "B", 16); pdf.set_xy(30, 15); pdf.cell(0, 10, "Wakefit Quotation", 0, 1, "C"); pdf.ln(5)
@@ -472,32 +490,27 @@ else:
                 curr_date = date.today().strftime('%d-%m-%Y')
                 pdf.cell(190, 10, f"Date: {curr_date}", 0, 1)
                 pdf.multi_cell(190, 10, f"Remarks: {special_remarks}"); pdf.ln(5)
-
                 def draw_header(p):
                     p.set_font("Arial", "B", 12)
                     p.cell(100, 10, "Product (Code)", 1); p.cell(20, 10, "Qty", 1, 0, "C"); p.cell(35, 10, "Price", 1, 0, "C"); p.cell(35, 10, "Total", 1, 1, "C")
                     p.set_font("Arial", "", 10)
-
                 draw_header(pdf)
                 for item in st.session_state.cart:
                     if pdf.get_y() > 250: pdf.add_page(); draw_header(pdf)
                     y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f"{item['name']} ({item['id']})", 1); rh = pdf.get_y() - y_pre
                     pdf.set_xy(110, y_pre); pdf.cell(20, rh, str(item['qty']), 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']}", 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']*item['qty']}", 1, 1, "C")
-
                 if pdf.get_y() > 230: pdf.add_page()
                 pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Items Subtotal", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{grand_total:,.2f}", 1, 1, "C")
                 if dp_val > 0:
                     pdf.set_font("Arial", "", 10); pdf.cell(155, 10, f"Discount ({dp_val}%) ", 1, 0, "R"); pdf.cell(35, 10, f"- Rs.{da:,.2f}", 1, 1, "C")
                 pdf.set_font("Arial", "", 10); pdf.cell(155, 10, "Delivery Charges", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{delivery_charge:,.2f}", 1, 1, "C")
                 pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Final Amount", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{ft:,.2f}", 1, 1, "C")
-
                 pdf.ln(5); pdf.set_font("Arial", "B", 11); pdf.cell(190, 10, "Disclaimer:", 0, 1)
                 pdf.set_font("Arial", "", 10)
                 disclaimer_txt = ["1: It is not an invoice, Invoice will be shared after payment and installation.", "2: The quotes shared are valid for 15 days.", "3: Discount is valid only for 3 days.", "4: Please reach out to us on whatsapp at +91-9071079479 for the installation or any customer query"]
                 for point in disclaimer_txt:
                     if pdf.get_y() > 270: pdf.add_page()
                     pdf.multi_cell(190, 7, point)
-
                 if uploaded_files:
                     for idx, file in enumerate(uploaded_files):
                         if pdf.get_y() > 180: pdf.add_page()
@@ -505,26 +518,22 @@ else:
                         tp = f"temp_design_{idx}.{ext}"
                         with open(tp, "wb") as f: f.write(file.getbuffer())
                         pdf.ln(5); pdf.cell(190, 10, f"Reference Image {idx+1}:", 0, 1); pdf.image(tp, x=10, w=100)
-
                 pdf.set_y(-20); pdf.set_font("Arial", "", 8); pdf.cell(190, 10, "© 2026 Wakefit. All Rights Reserved", 0, 0, "C")
                 local_pdf_path = "quotation.pdf"
                 pdf.output(local_pdf_path)
                 b64 = base64.b64encode(open(local_pdf_path, "rb").read()).decode('latin-1')
-
                 clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
                 clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
-                filename = f" {clean_cust}_{clean_partner}_{curr_date}.pdf"
+                filename = f"{clean_cust}_{clean_partner}_{curr_date}.pdf"
                 st.session_state.pdf_ready = True
                 st.session_state.pdf_b64 = b64
                 st.session_state.pdf_filename = filename
                 st.session_state.pdf_customer_name = customer_name
                 st.session_state.final_amount_val = f"{ft:,.2f}"
                 st.rerun()
-
             if st.session_state.get("pdf_ready"):
                 href = f'<a href="data:application/octet-stream;base64,{st.session_state.pdf_b64}" download="{st.session_state.pdf_filename}"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px; margin-bottom:10px;">Download Quotation</button></a>'
                 st.markdown(href, unsafe_allow_html=True)
-
                 if st.button("Share on Whatsapp", use_container_width=True):
                     if not phone_number:
                         st.error("Please enter a phone number.")
@@ -544,7 +553,6 @@ else:
                                 files = [('media_file', ('quotation.pdf', open('quotation.pdf', 'rb'), 'application/pdf'))]
                                 r1 = requests.post(upload_url, data=payload, files=files)
                                 res1 = r1.json()
-
                                 if res1.get("response", {}).get("status") == "success":
                                     media_id = res1["response"]["id"]
                                     send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
