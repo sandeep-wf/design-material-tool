@@ -29,7 +29,7 @@ def get_tidb_connection():
             port=int(st.secrets.get("tidb_port", 4000)),
             user=st.secrets.get("tidb_user", "2pAcHL6oD55tFZH.root"),
             password=st.secrets.get("tidb_password", "nwAXKbDcQ1NYvJxt"),
-            database=st.secrets.get("tidb_db", "sys"),
+            database=st.secrets.get("tidb_db", "test"), # Changed default from 'sys' to 'test' to permit table creation privileges
             ssl_verify_cert=True,
             ssl_verify_identity=True,
             cursorclass=pymysql.cursors.DictCursor
@@ -175,22 +175,22 @@ if "pdf_ready" not in st.session_state: st.session_state.pdf_ready = False
 def format_sku(sku):
     sku_str = str(sku)
     if len(sku_str) > 4:
-        return f"{sku_str[:-4]}<b style='color: black;'>{sku_str[-4:]}</b>"
-    return f"<b style='color: black;'>{sku_str}</b>"
+        return f"{sku_str[:-4]}<b style=\'color: black;\'>{sku_str[-4:]}</b>"
+    return f"<b style=\'color: black;\'>{sku_str}</b>"
 
 def display_logo():
     try:
         with open("wakefit logo.png", "rb") as f:
             logo_base64 = base64.b64encode(f.read()).decode("utf-8")
-        st.markdown(f"""<div style='position: fixed; top: 70px; right: 10px; z-index: 1001; padding: 5px; background-color: rgba(255,255,255,0.8); border-radius: 5px;'><img src='data:image/png;base64,{logo_base64}' alt='Wakefit Logo' width='80'></div>""", unsafe_allow_html=True)
+        st.markdown(f"""<div style=\'position: fixed; top: 70px; right: 10px; z-index: 1001; padding: 5px; background-color: rgba(255,255,255,0.8); border-radius: 5px;\'><img src=\'data:image/png;base64,{logo_base64}\' alt=\'Wakefit Logo\' width=\'80\'></div>""", unsafe_allow_html=True)
     except FileNotFoundError:
-        st.markdown("""<div style='position: fixed; top: 70px; right: 10px; z-index: 1001;'><img src='https://www.wakefit.co/favicon.ico' alt='Wakefit Logo' width='40'></div>""", unsafe_allow_html=True)
+        st.markdown("""<div style=\'position: fixed; top: 70px; right: 10px; z-index: 1001;\'><img src=\'https://www.wakefit.co/favicon.ico\' alt=\'Wakefit Logo\' width=\'40\'></div>""", unsafe_allow_html=True)
 
 def display_footer():
-    st.markdown("<br><hr><p style='text-align: center;'>© 2026 Wakefit. All Rights Reserved</p>", unsafe_allow_html=True)
+    st.markdown("<br><hr><p style=\'text-align: center;\'>© 2026 Wakefit. All Rights Reserved</p>", unsafe_allow_html=True)
 
 def display_header():
-    total_items = sum(item['qty'] for item in st.session_state.cart)
+    total_items = sum(item[\'qty\'] for item in st.session_state.cart)
     if st.session_state.page not in ["catalog", "survey_page"] and st.session_state.logged_in:
         if st.button(f"🛒 Cart ({total_items})", key="sticky_cart_btn"):
             st.session_state.page = "cart"
@@ -198,20 +198,20 @@ def display_header():
 
 def send_whatsapp_otp(mobile, otp_code, username):
     send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
-    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+    headers = {\'Content-Type\': \'application/x-www-form-urlencoded\'}
     data = {
-        'method': 'sendMessage',
-        'send_to': mobile,
-        'msg_type': 'HSM',
-        'isHSM': 'true',
-        'v': '1.1',
-        'format': 'json',
-        'auth_scheme': 'plain',
-        'userid': '2000264220',
-        'password': 'IakKOS7Ot',
-        'whatsAppTemplateId': '6ea2ced9-b309-4082-b612-7cae556c7748',
-        'var1': username,
-        'var2': otp_code
+        \'method\': \'sendMessage\',
+        \'send_to\': mobile,
+        \'msg_type\': \'HSM\',
+        \'isHSM\': \'true\',
+        \'v\': \'1.1\',
+        \'format\': \'json\',
+        \'auth_scheme\': \'plain\',
+        \'userid\': \'2000264220\',
+        \'password\': \'IakKOS7Ot\',
+        \'whatsAppTemplateId\': \'6ea2ced9-b309-4082-b612-7cae556c7748\',
+        \'var1\': username,
+        \'var2\': otp_code
     }
     try:
         r = requests.post(send_url, headers=headers, data=data)
@@ -282,26 +282,26 @@ else:
             if current_username and "admin" not in current_username:
                 partner_col = df_roaster.columns[0]
                 filt = filt[filt[partner_col].astype(str).str.strip().str.lower() == current_username]
-            st.markdown(f"### Surveys on {selected_date.strftime('%d-%m-%Y')} ({len(filt)} Scheduled)")
+            st.markdown(f"### Surveys on {selected_date.strftime(\'%d-%m-%Y\')} ({len(filt)} Scheduled)")
             if not filt.empty:
-                col_cust = [c for c in df_roaster.columns if 'customer' in c.lower()]
-                cust_col = col_cust[0] if col_cust else 'customer name'
-                col_phone = [c for c in df_roaster.columns if any(x in c.lower() for x in ['phone', 'mobile', 'contact'])]
-                phone_col = col_phone[0] if col_phone else 'phone'
-                col_time = [c for c in df_roaster.columns if 'time' in c.lower()]
-                time_col = col_time[0] if col_time else 'time'
-                col_addr = [c for c in df_roaster.columns if any(x in c.lower() for x in ['address', 'location', 'map'])]
-                addr_col = col_addr[0] if col_addr else 'address'
+                col_cust = [c for c in df_roaster.columns if \'customer\' in c.lower()]
+                cust_col = col_cust[0] if col_cust else \'customer name\'
+                col_phone = [c for c in df_roaster.columns if any(x in c.lower() for x in [\'phone\', \'mobile\', \'contact\'])]
+                phone_col = col_phone[0] if col_phone else \'phone\'
+                col_time = [c for c in df_roaster.columns if \'time\' in c.lower()]
+                time_col = col_time[0] if col_time else \'time\'
+                col_addr = [c for c in df_roaster.columns if any(x in c.lower() for x in [\'address\', \'location\', \'map\'])]
+                addr_col = col_addr[0] if col_addr else \'address\'
                 for idx_row, row in filt.iterrows():
-                    c_name = row.get(cust_col, 'N/A')
-                    c_phone = str(row.get(phone_col, 'N/A'))
-                    c_time = row.get(time_col, 'N/A')
-                    c_addr = row.get(addr_col, '')
-                    sheet_status = str(row.get('status', 'Booked')).strip()
-                    c_date_str = row['date'].strftime('%Y-%m-%d') if pd.notnull(row['date']) else ''
-                    survey_id = f"{c_phone}_{c_date_str}_{c_time.replace(' ', '')}"
+                    c_name = row.get(cust_col, \'N/A\')
+                    c_phone = str(row.get(phone_col, \'N/A\'))
+                    c_time = row.get(time_col, \'N/A\')
+                    c_addr = row.get(addr_col, \'\')
+                    sheet_status = str(row.get(\'status\', \'Booked\')).strip()
+                    c_date_str = row[\'date\'].strftime(\'%Y-%m-%d\') if pd.notnull(row[\'date\']) else \'\'
+                    survey_id = f"{c_phone}_{c_date_str}_{c_time.replace(\' \', \'\')}"
                     with st.container():
-                        card_html = f"<div class='card material-card' style='border-left: 5px solid #1A237E; padding: 12px; margin-bottom: 5px;'><b>Customer Name:</b> {c_name}<br><b>Mobile:</b> {c_phone}<br><b>Scheduled Time:</b> {c_time}</div>"
+                        card_html = f"<div class=\'card material-card\' style=\'border-left: 5px solid #1A237E; padding: 12px; margin-bottom: 5px;\'><b>Customer Name:</b> {c_name}<br><b>Mobile:</b> {c_phone}<br><b>Scheduled Time:</b> {c_time}</div>"
                         st.markdown(card_html, unsafe_allow_html=True)
                         col_maps, col_stat = st.columns([1, 2])
                         if c_addr:
@@ -310,14 +310,14 @@ else:
                             col_maps.link_button("📍 Open Maps", url=maps_url, use_container_width=True)
                         else:
                             col_maps.button("📍 No Location", disabled=True, use_container_width=True)
-                        opts = ['Booked', 'Reschedule', 'Completed']
+                        opts = [\'Booked\', \'Reschedule\', \'Completed\']
                         current_index = opts.index(sheet_status) if sheet_status in opts else 0
                         selected_status = col_stat.selectbox("Status", options=opts, index=current_index, key=f"status_update_select_{idx_row}")
                         if selected_status != sheet_status:
                             update_survey_status_in_tidb(survey_id, selected_status)
-                            if selected_status == 'Completed':
+                            if selected_status == \'Completed\':
                                 st.success("Please upload verification photo:")
-                                uploaded_survey_pic = st.file_uploader("Upload Photo", type=['png','jpg','jpeg'], key=f"ref_upload_survey_{idx_row}")
+                                uploaded_survey_pic = st.file_uploader("Upload Photo", type=[\'png\',\'jpg\',\'jpeg\'], key=f"ref_upload_survey_{idx_row}")
                                 if uploaded_survey_pic:
                                     photo_url = "https://drive.google.com/drive/folders/12yAeMAlI4rfX52CE6J402a5c_0nTwfpj"
                                     update_survey_status_in_tidb(survey_id, selected_status, photo_url)
@@ -349,10 +349,10 @@ else:
             m_crm = "material_crm_code" if "material_crm_code" in df_material.columns else df_material.columns[0]
             search = st.text_input("Search Material", "")
             if search.strip():
-                filt = df_material[df_material.apply(lambda x: search.lower() in str(x.get('material_name', '')).lower() or search.lower() in str(x.get(m_crm, '')).lower(), axis=1)]
+                filt = df_material[df_material.apply(lambda x: search.lower() in str(x.get(\'material_name\', \'\')).lower() or search.lower() in str(x.get(m_crm, \'\')).lower(), axis=1)]
             else:
                 filt = df_material
-            mat_disp = filt.apply(lambda x: f" {x.get('material_name', 'Unknown')} ({x.get(m_crm)})", axis=1).tolist()
+            mat_disp = filt.apply(lambda x: f" {x.get(\'material_name\', \'Unknown\')} ({x.get(m_crm)})", axis=1).tolist()
             selected_mat_str = st.selectbox("Select from results", ["-- Select --"] + mat_disp)
             if selected_mat_str != "-- Select --":
                 st.session_state.selected_material_id = selected_mat_str.split("(")[-1].strip(")")
@@ -372,7 +372,7 @@ else:
                     st.session_state.selected_design = None
                     st.session_state.selected_design_name = "Manual Entry Selection"
                     st.session_state.page = "material_listing"; st.rerun()
-                else: 
+                else:
                     st.error("Please enter both Product Name and Code.")
         display_footer()
     elif st.session_state.page == "material_listing":
@@ -395,13 +395,13 @@ else:
             m_name_col, m_price_col = "material_name", "price"
         if listing.empty:
             st.warning("No materials found.")
-        else:
+        else: 
             for i, row in listing.iterrows():
                 m_name = str(row.get(m_name_col, "Unknown"))
                 price = row.get(m_price_col, 0); m_id = row.get(m_crm_col)
                 formatted_id = format_sku(m_id)
                 with st.container():
-                    st.markdown(f"<div class='card material-card'><b>{m_name}</b><br>Code: {formatted_id}<br>Price: ₹{price}</div>", unsafe_allow_html=True)
+                    st.markdown(f"<div class=\'card material-card\'><b>{m_name}</b><br>Code: {formatted_id}<br>Price: ₹{price}</div>", unsafe_allow_html=True)
                     is_u_trim = "wall u trim" in m_name.lower()
                     is_t_trim = "wall t trim" in m_name.lower()
                     is_bidding = "wall bidding" in m_name.lower()
@@ -450,14 +450,14 @@ else:
             grand_total = 0
             for i, item in enumerate(st.session_state.cart):
                 item_total = item["price"] * item["qty"]; grand_total += item_total
-                formatted_id = format_sku(item['id'])
+                formatted_id = format_sku(item[\'id\'])
                 with st.container():
                     col_txt, col_edit = st.columns([3, 1])
                     col_txt.markdown(f"""
-                    <div style='background-color: #f9f9f9; padding: 10px; border-radius: 5px; margin-bottom: 10px; border-left: 5px solid #1A237E;'>
-                        <b>{item['name']}</b><br>
+                    <div style=\'background-color: #f9f9f9; padding: 10px; border-radius: 5px; margin-bottom: 10px; border-left: 5px solid #1A237E;\'>
+                        <b>{item[\'name\']}</b><br>
                         <small>SKU: {formatted_id}</small><br>
-                        <span>₹{item['price']} x {item['qty']} = <b>₹{item_total:,.2f}</b></span>
+                        <span>₹{item[\'price\']} x {item[\'qty\']} = <b>₹{item_total:,.2f}</b></span>
                     </div>
                     """, unsafe_allow_html=True)
                     new_qty = col_edit.number_input("Qty", min_value=0, value=item["qty"], key=f"edit_{i}")
@@ -479,7 +479,7 @@ else:
             col_clr, col_prnt = st.columns(2)
             if col_clr.button("🗑️ Clear Cart", type="primary", use_container_width=True): st.session_state.cart = []; st.rerun()
             if col_prnt.button("🖨️ Print PDF", use_container_width=True):
-                pdf = FPDF(); pdf.add_page(); pdf.image('wakefit logo.png', x=175, y=10, w=25)
+                pdf = FPDF(); pdf.add_page(); pdf.image(\'wakefit logo.png\', x=175, y=10, w=25)
                 pdf.set_font("Arial", "B", 16); pdf.set_xy(30, 15); pdf.cell(0, 10, "Wakefit Quotation", 0, 1, "C"); pdf.ln(5)
                 pdf.set_font("Arial", "", 12);
                 pdf.cell(190, 10, f"Customer Name: {customer_name}", 0, 1)
@@ -487,7 +487,7 @@ else:
                     pdf.cell(190, 10, f"Phone: {phone_number}", 0, 1)
                 pdf.cell(190, 10, f"Partner: {partner_name}", 0, 1)
                 pdf.cell(190, 10, f"Design: {st.session_state.selected_design_name}", 0, 1)
-                curr_date = date.today().strftime('%d-%m-%Y')
+                curr_date = date.today().strftime(\'%d-%m-%Y\')
                 pdf.cell(190, 10, f"Date: {curr_date}", 0, 1)
                 pdf.multi_cell(190, 10, f"Remarks: {special_remarks}"); pdf.ln(5)
                 def draw_header(p):
@@ -497,8 +497,8 @@ else:
                 draw_header(pdf)
                 for item in st.session_state.cart:
                     if pdf.get_y() > 250: pdf.add_page(); draw_header(pdf)
-                    y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f"{item['name']} ({item['id']})", 1); rh = pdf.get_y() - y_pre
-                    pdf.set_xy(110, y_pre); pdf.cell(20, rh, str(item['qty']), 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']}", 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item['price']*item['qty']}", 1, 1, "C")
+                    y_pre = pdf.get_y(); pdf.multi_cell(100, 10, f"{item[\'name\']} ({item[\'id\']})", 1); rh = pdf.get_y() - y_pre
+                    pdf.set_xy(110, y_pre); pdf.cell(20, rh, str(item[\'qty\']), 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item[\'price\']}", 1, 0, "C"); pdf.cell(35, rh, f"Rs.{item[\'price\']*item[\'qty\']}", 1, 1, "C")
                 if pdf.get_y() > 230: pdf.add_page()
                 pdf.set_font("Arial", "B", 12); pdf.cell(155, 10, "Items Subtotal", 1, 0, "R"); pdf.cell(35, 10, f"Rs.{grand_total:,.2f}", 1, 1, "C")
                 if dp_val > 0:
@@ -514,16 +514,16 @@ else:
                 if uploaded_files:
                     for idx, file in enumerate(uploaded_files):
                         if pdf.get_y() > 180: pdf.add_page()
-                        ext = file.name.split('.')[-1]
+                        ext = file.name.split(\'.\')[-1]
                         tp = f"temp_design_{idx}.{ext}"
                         with open(tp, "wb") as f: f.write(file.getbuffer())
                         pdf.ln(5); pdf.cell(190, 10, f"Reference Image {idx+1}:", 0, 1); pdf.image(tp, x=10, w=100)
                 pdf.set_y(-20); pdf.set_font("Arial", "", 8); pdf.cell(190, 10, "© 2026 Wakefit. All Rights Reserved", 0, 0, "C")
                 local_pdf_path = "quotation.pdf"
                 pdf.output(local_pdf_path)
-                b64 = base64.b64encode(open(local_pdf_path, "rb").read()).decode('latin-1')
-                clean_cust = customer_name.replace(' ', '_').strip() if customer_name else "Customer"
-                clean_partner = partner_name.replace(' ', '_').strip() if partner_name else "Partner"
+                b64 = base64.b64encode(open(local_pdf_path, "rb").read()).decode(\'latin-1\')
+                clean_cust = customer_name.replace(\' \', \'_\').strip() if customer_name else "Customer"
+                clean_partner = partner_name.replace(\' \', \'_\').strip() if partner_name else "Partner"
                 filename = f"{clean_cust}_{clean_partner}_{curr_date}.pdf"
                 st.session_state.pdf_ready = True
                 st.session_state.pdf_b64 = b64
@@ -532,7 +532,7 @@ else:
                 st.session_state.final_amount_val = f"{ft:,.2f}"
                 st.rerun()
             if st.session_state.get("pdf_ready"):
-                href = f'<a href="data:application/octet-stream;base64,{st.session_state.pdf_b64}" download="{st.session_state.pdf_filename}"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px; margin-bottom:10px;">Download Quotation</button></a>'
+                href = f\'<a href="data:application/octet-stream;base64,{st.session_state.pdf_b64}" download="{st.session_state.pdf_filename}"><button style="width:100%; padding:10px; background-color:#1A237E; color:white; border:none; border-radius:8px; margin-bottom:10px;">Download Quotation</button></a>\'
                 st.markdown(href, unsafe_allow_html=True)
                 if st.button("Share on Whatsapp", use_container_width=True):
                     if not phone_number:
@@ -542,36 +542,36 @@ else:
                             try:
                                 upload_url = "https://media.smsgupshup.com/GatewayAPI/rest"
                                 payload = {
-                                    'method': 'UploadMedia',
-                                    'media_type': 'document',
-                                    'v': '1.1',
-                                    'format': 'json',
-                                    'auth_scheme': 'plain',
-                                    'userid': '2000264220',
-                                    'password': 'IakKOS7Ot'
+                                    \'method\': \'UploadMedia\',
+                                    \'media_type\': \'document\',
+                                    \'v\': \'1.1\',
+                                    \'format\': \'json\',
+                                    \'auth_scheme\': \'plain\',
+                                    \'userid\': \'2000264220\',
+                                    \'password\': \'IakKOS7Ot\'
                                 }
-                                files = [('media_file', ('quotation.pdf', open('quotation.pdf', 'rb'), 'application/pdf'))]
+                                files = [(\'media_file\', (\'quotation.pdf\', open(\'quotation.pdf\', \'rb\'), \'application/pdf\'))]
                                 r1 = requests.post(upload_url, data=payload, files=files)
                                 res1 = r1.json()
                                 if res1.get("response", {}).get("status") == "success":
                                     media_id = res1["response"]["id"]
                                     send_url = "https://mediaapi.smsgupshup.com/GatewayAPI/rest"
-                                    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+                                    headers = {\'Content-Type\': \'application/x-www-form-urlencoded\'}
                                     data = {
-                                        'method': 'sendMessage',
-                                        'send_to': phone_number,
-                                        'msg_type': 'HSM',
-                                        'isHSM': 'true',
-                                        'v': '1.1',
-                                        'format': 'json',
-                                        'auth_scheme': 'plain',
-                                        'userid': '2000264220',
-                                        'password': 'IakKOS7Ot',
-                                        'media_id': media_id,
-                                        'filename': 'Wakefit Wall Makeover Quotation.pdf',
-                                        'whatsAppTemplateId': '2216484149134300',
-                                        'var1': st.session_state.pdf_customer_name,
-                                        'var2': st.session_state.final_amount_val
+                                        \'method\': \'sendMessage\',
+                                        \'send_to\': phone_number,
+                                        \'msg_type\': \'HSM\',
+                                        \'isHSM\': \'true\',
+                                        \'v\': \'1.1\',
+                                        \'format\': \'json\',
+                                        \'auth_scheme\': \'plain\',
+                                        \'userid\': \'2000264220\',
+                                        \'password\': \'IakKOS7Ot\',
+                                        \'media_id\': media_id,
+                                        \'filename\': \'Wakefit Wall Makeover Quotation.pdf\',
+                                        \'whatsAppTemplateId\': \'2216484149134300\',
+                                        \'var1\': st.session_state.pdf_customer_name,
+                                        \'var2\': st.session_state.final_amount_val
                                     }
                                     r2 = requests.post(send_url, headers=headers, data=data)
                                     if r2.status_code == 200:
